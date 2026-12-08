@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" font-family="'Amazon Ember', 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="Amazon EKS security layers">
+  <title>Amazon EKS security layers</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#232F3E"/>
+    </marker>
+    <style>
+      .t { font-size: 13px; fill: #232F3E; }
+      .tb { font-size: 13px; fill: #232F3E; font-weight: 700; }
+      .s { font-size: 11px; fill: #545B64; }
+      .grp { font-size: 12px; font-weight: 700; }
+      .h { font-size: 15px; font-weight: 700; fill: #232F3E; }
+      .line { fill: none; stroke: #232F3E; stroke-width: 1.6; }
+      .dash { fill: none; stroke: #232F3E; stroke-width: 1.4; stroke-dasharray: 5 4; }
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#fff"/>
+  <rect x="20" y="50" width="210" height="46" rx="3" fill="#fff" stroke="#232F3E" stroke-width="1.4"/>
+  <rect x="20" y="50" width="5" height="46" rx="1" fill="#232F3E"/>
+  <text x="33" y="69" class="tb">Engineers</text>
+  <text x="33" y="84" class="s">IAM Identity Center role</text>
+  <rect x="20" y="112" width="210" height="46" rx="3" fill="#fff" stroke="#232F3E" stroke-width="1.4"/>
+  <rect x="20" y="112" width="5" height="46" rx="1" fill="#232F3E"/>
+  <text x="33" y="131" class="tb">CI pipeline</text>
+  <text x="33" y="146" class="s">GitHub Actions OIDC role</text>
+  <rect x="270" y="70" width="190" height="70" rx="3" fill="#fff" stroke="#DD344C" stroke-width="1.4"/>
+  <rect x="270" y="70" width="5" height="70" rx="1" fill="#DD344C"/>
+  <text x="283" y="94" class="tb">Access entries</text>
+  <text x="283" y="108" class="s">IAM role → access policy</text>
+  <text x="283" y="124" class="s">or Kubernetes groups</text>
+  <path d="M230,73 H250 V96 H270" class="line" marker-end="url(#arr)"/>
+  <path d="M230,135 H250 V114 H270" class="line" marker-end="url(#arr)"/>
+  <rect x="20" y="190" width="440" height="64" rx="3" fill="#fff" stroke="#DD344C" stroke-width="1.4"/>
+  <rect x="20" y="190" width="5" height="64" rx="1" fill="#DD344C"/>
+  <text x="33" y="210" class="tb">Node hardening</text>
+  <text x="33" y="226" class="s">Bottlerocket or EKS-optimised AMI · SSM, not SSH</text>
+  <text x="33" y="240" class="s">IMDSv2 with hop limit 1: pods can't use the node role</text>
+  <rect x="20" y="270" width="440" height="64" rx="3" fill="#fff" stroke="#DD344C" stroke-width="1.4"/>
+  <rect x="20" y="270" width="5" height="64" rx="1" fill="#DD344C"/>
+  <text x="33" y="290" class="tb">Audit</text>
+  <text x="33" y="306" class="s">control plane audit and authenticator logs → CloudWatch</text>
+  <text x="33" y="320" class="s">EKS API calls → CloudTrail</text>
+  <rect x="20" y="350" width="440" height="64" rx="3" fill="#fff" stroke="#DD344C" stroke-width="1.4"/>
+  <rect x="20" y="350" width="5" height="64" rx="1" fill="#DD344C"/>
+  <text x="33" y="370" class="tb">Account guardrails</text>
+  <text x="33" y="386" class="s">service control policies, permission boundaries</text>
+  <text x="33" y="400" class="s">Security Hub: CIS Amazon EKS benchmark</text>
+  <rect x="490" y="20" width="450" height="500" fill="none" stroke="#ED7100" stroke-width="1.4"/>
+  <text x="500" y="506" class="grp" fill="#ED7100">Amazon EKS cluster</text>
+  <rect x="510" y="40" width="410" height="40" rx="3" fill="#fff" stroke="#ED7100" stroke-width="1.4"/>
+  <rect x="510" y="40" width="5" height="40" rx="1" fill="#ED7100"/>
+  <text x="523" y="56" class="tb">Kubernetes API server</text>
+  <text x="523" y="71" class="s">authentication mode: API (no aws-auth ConfigMap)</text>
+  <path d="M460,96 H485 V60 H510" class="line" marker-end="url(#arr)"/>
+  <rect x="510" y="94" width="410" height="58" rx="3" fill="#fff" stroke="#DD344C" stroke-width="1.4"/>
+  <rect x="510" y="94" width="5" height="58" rx="1" fill="#DD344C"/>
+  <text x="523" y="112" class="tb">Admission control</text>
+  <text x="523" y="126" class="s">Pod Security Admission: restricted</text>
+  <text x="523" y="142" class="s">Kyverno / Gatekeeper: allowed registries, signed images</text>
+  <path d="M715,80 V94" class="line" marker-end="url(#arr)"/>
+  <rect x="510" y="172" width="195" height="236" fill="none" stroke="#00A4A6" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="520" y="190" class="grp" fill="#007D7F">namespace: frontend</text>
+  <rect x="520" y="190" width="80" height="18" rx="9" fill="#DD344C"/>
+  <text x="560" y="203" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">default deny</text>
+  <rect x="522" y="220" width="171" height="50" rx="3" fill="#fff" stroke="#ED7100" stroke-width="1.4"/>
+  <rect x="522" y="220" width="5" height="50" rx="1" fill="#ED7100"/>
+  <text x="535" y="241" class="tb">web pod</text>
+  <text x="535" y="256" class="s">sa: web</text>
+  <rect x="725" y="172" width="195" height="236" fill="none" stroke="#00A4A6" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="735" y="190" class="grp" fill="#007D7F">namespace: payments</text>
+  <rect x="735" y="190" width="80" height="18" rx="9" fill="#DD344C"/>
+  <text x="775" y="203" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">default deny</text>
+  <rect x="737" y="220" width="171" height="50" rx="3" fill="#fff" stroke="#ED7100" stroke-width="1.4"/>
+  <rect x="737" y="220" width="5" height="50" rx="1" fill="#ED7100"/>
+  <text x="750" y="241" class="tb">api pod</text>
+  <text x="750" y="256" class="s">sa: api</text>
+  <path d="M695,245 H737" class="line" marker-end="url(#arr)" style="stroke:#7AA116"/>
+  <text x="522" y="300" class="tb">NetworkPolicy</text>
+  <text x="522" y="318" class="s">payments allows only</text>
+  <text x="522" y="334" class="s">web → api on :8443;</text>
+  <text x="522" y="350" class="s">everything else is denied</text>
+  <rect x="737" y="296" width="171" height="50" rx="3" fill="#fff" stroke="#C925D1" stroke-width="1.4"/>
+  <rect x="737" y="296" width="5" height="50" rx="1" fill="#C925D1"/>
+  <text x="750" y="317" class="tb">Secret volume</text>
+  <text x="750" y="332" class="s">Secrets Store CSI (ASCP)</text>
+  <rect x="510" y="424" width="410" height="58" rx="3" fill="#fff" stroke="#ED7100" stroke-width="1.4"/>
+  <rect x="510" y="424" width="5" height="58" rx="1" fill="#ED7100"/>
+  <text x="523" y="442" class="tb">EKS Pod Identity Agent (DaemonSet)</text>
+  <text x="523" y="456" class="s">gives each service account its own IAM role</text>
+  <text x="523" y="472" class="s">session tags: cluster, namespace, service account</text>
+  <rect x="980" y="92" width="200" height="64" rx="3" fill="#fff" stroke="#ED7100" stroke-width="1.4"/>
+  <rect x="980" y="92" width="5" height="64" rx="1" fill="#ED7100"/>
+  <text x="993" y="112" class="tb">Amazon ECR</text>
+  <text x="993" y="128" class="s">enhanced scanning (Inspector)</text>
+  <text x="993" y="142" class="s">immutable tags, signed images</text>
+  <path d="M980,124 H920" class="line" marker-end="url(#arr)"/>
+  <text x="936" y="116" class="s">pull</text>
+  <rect x="980" y="290" width="200" height="62" rx="3" fill="#fff" stroke="#C925D1" stroke-width="1.4"/>
+  <rect x="980" y="290" width="5" height="62" rx="1" fill="#C925D1"/>
+  <text x="993" y="310" class="tb">AWS Secrets Manager</text>
+  <text x="993" y="324" class="s">source of truth, rotation</text>
+  <text x="993" y="340" class="s">KMS encrypted</text>
+  <path d="M980,321 H908" class="line" marker-end="url(#arr)"/>
+  <rect x="980" y="422" width="200" height="62" rx="3" fill="#fff" stroke="#DD344C" stroke-width="1.4"/>
+  <rect x="980" y="422" width="5" height="62" rx="1" fill="#DD344C"/>
+  <text x="993" y="442" class="tb">IAM role per workload</text>
+  <text x="993" y="456" class="s">least privilege, ABAC</text>
+  <text x="993" y="472" class="s">on session tags</text>
+  <path d="M920,453 H980" class="line" marker-end="url(#arr)"/>
+  <rect x="980" y="506" width="200" height="46" rx="3" fill="#fff" stroke="#232F3E" stroke-width="1.4"/>
+  <rect x="980" y="506" width="5" height="46" rx="1" fill="#232F3E"/>
+  <text x="1082.0" y="532" class="tb" text-anchor="middle">S3, DynamoDB, SQS …</text>
+  <path d="M1080,484 V506" class="line" marker-end="url(#arr)"/>
+  <rect x="20" y="570" width="1160" height="52" rx="3" fill="#fff" stroke="#DD344C" stroke-width="1.4"/>
+  <rect x="20" y="570" width="5" height="52" rx="1" fill="#DD344C"/>
+  <text x="33" y="592" class="tb">Amazon GuardDuty: EKS Protection (audit logs) and Runtime Monitoring (nodes and containers)</text>
+  <text x="33" y="607" class="s">flags credential misuse, crypto mining, reverse shells and calls from known-bad IPs</text>
+</svg>

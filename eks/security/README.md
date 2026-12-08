@@ -1,0 +1,94 @@
+# EKS security
+
+EKS security has two identity systems that meet at the cluster: AWS IAM and Kubernetes RBAC. Most mistakes happen where they join. This guide covers:
+
+1. People and CI reaching the cluster: access entries
+2. Pods reaching AWS: IRSA and EKS Pod Identity
+3. Pods reaching each other: network policies
+4. Secrets
+5. Images: scanning and signing
+6. Guardrails: admission policy, runtime detection, account controls
+
+![EKS security layers: humans and CI authenticate with IAM and are mapped to Kubernetes permissions through access entries; pods get AWS credentials from Pod Identity or IRSA; network policies limit pod-to-pod traffic; secrets come from Secrets Manager through the CSI driver or External Secrets; images are scanned in ECR and checked by admission policies; GuardDuty watches runtime and audit logs](diagrams/security-layers.svg)
+
+## 1. Access entries: who can use the cluster
+
+Every call to the Kubernetes API is authenticated with IAM. Access entries map an IAM principal (a role or user) to Kubernetes permissions, through the EKS API rather than a ConfigMap inside the cluster.
+
+- Set the cluster authentication mode to `API`. The old `aws-auth` ConfigMap is deprecated; one typo in it could lock everyone out.
+- Give each entry either an **EKS access policy** (`AmazonEKSClusterAdminPolicy`, `AmazonEKSAdminPolicy`, `AmazonEKSEditPolicy`, `AmazonEKSViewPolicy`), scoped to the cluster or to namespaces, or **Kubernetes groups** that you bind with your own RBAC.
+- Map **IAM roles**, not users. People come in through IAM Identity Center permission sets; CI uses its own role (GitHub Actions through OIDC, for example).
+- Turn off `bootstrapClusterCreatorAdminPermissions` in production and grant admin explicitly, so the identity that ran Terraform doesn't keep hidden admin rights.
+- Because access entries live in the EKS API, you can manage them with IAM-aware tools and audit them in CloudTrail.
+
+## 2. IAM for pods: IRSA vs Pod Identity
+
+Pods should never use the node's instance role for application access. Give each workload its own IAM role.
+
+| | IRSA (IAM roles for service accounts) | EKS Pod Identity |
+|---|---|---|
+| **How it works** | Each cluster has an OIDC provider. A projected token is exchanged with STS through `AssumeRoleWithWebIdentity` | The Pod Identity Agent (a DaemonSet add-on) hands out credentials from the EKS Auth API |
+| **Setup per cluster** | Create an IAM OIDC provider; trust policy names the cluster's OIDC URL | Install the add-on once; no OIDC provider |
+| **Role trust policy** | Different for every cluster | One trust policy (`pods.eks.amazonaws.com`) reused across clusters |
+| **Binding** | Annotation on the ServiceAccount | Pod Identity association, created through the EKS API |
+| **Session tags** | No | Yes: cluster name, namespace, service account. Use them in ABAC policies |
+| **Cross-account** | Trust the other account's OIDC provider | Built in with a target role on the association, or role chaining |
+| **Works on** | EC2, Fargate, self-managed Kubernetes on AWS | EC2 and Auto Mode nodes. Not Fargate |
+| **Limits** | OIDC providers per account (100 by default), trust policy size | Associations per cluster |
+
+Use Pod Identity for new work on EC2 nodes. Keep IRSA for Fargate pods and for tools that only support it.
+
+Other rules:
+
+- **Block pods from the node's role.** Require IMDSv2 and set the hop limit to 1 on node launch templates, so pods in their own network namespace can't reach the instance metadata service.
+- **Least privilege per workload.** One role per service account, scoped to the exact resources it needs.
+
+## 3. Network policies
+
+By default every pod can reach every other pod. Network policies change that.
+
+- The VPC CNI enforces standard Kubernetes `NetworkPolicy` with eBPF. Turn it on with `enableNetworkPolicy: "true"` in the add-on config. Calico and Cilium are alternatives with extra features (cluster-wide policies, DNS-based rules, L7).
+- Start with a **default-deny** policy in each namespace, then allow only the traffic each app needs, including DNS to CoreDNS.
+- Network policies work inside the cluster. For traffic from pods to RDS or other VPC resources, use **security groups for pods** (see [networking](../networking/README.md)) so the database can allow just that workload.
+
+## 4. Secrets
+
+Kubernetes Secrets are base64-encoded, not encrypted, unless you add encryption.
+
+| Option | How it works | Trade-off |
+|--------|-------------|-----------|
+| **Kubernetes Secrets with KMS envelope encryption** | EKS encrypts all Kubernetes API data in etcd by default (1.28 and later). Add your own KMS key for control over the key and its audit trail | Secret is still a plain Kubernetes object to anyone with RBAC read access |
+| **Secrets Store CSI Driver + AWS provider (ASCP)** | Mounts secrets from Secrets Manager or Parameter Store as files at pod start, using the pod's IAM role | Secret never stored in etcd unless you turn on sync. Rotation needs the pod to re-read the file |
+| **External Secrets Operator** | Copies secrets from Secrets Manager or Parameter Store into Kubernetes Secrets and keeps them in sync | Works with any app that reads env vars or Secrets. Secret does live in etcd |
+
+Keep the source of truth in **AWS Secrets Manager** so rotation, auditing and cross-account sharing happen in one place. Restrict `get`, `list` and `watch` on Secrets in RBAC; `list` alone exposes every value.
+
+## 5. Images
+
+- **Scan:** Turn on Amazon ECR enhanced scanning (Amazon Inspector). It scans on push and again when new CVEs are published, for OS packages and language libraries. Basic scanning only covers OS packages on push.
+- **Pull only from your registries:** Use ECR pull-through cache rules for Docker Hub, Quay, GitHub and Kubernetes registries, and block other sources with an admission policy.
+- **Sign and verify:** Sign images in CI with AWS Signer and Notation (or cosign), and verify signatures at admission with Kyverno or Ratify.
+- **Immutable tags:** Set tag immutability on ECR repositories, and deploy by digest so what you scanned is what runs.
+- **Minimal base images:** Distroless or Bottlerocket-style minimal images leave fewer packages to patch.
+
+## 6. Guardrails
+
+| Layer | Tool | What it stops |
+|-------|------|---------------|
+| **Admission** | Pod Security Admission (`restricted` level per namespace) | Privileged pods, host namespaces, running as root |
+| **Admission** | Kyverno or OPA Gatekeeper | Anything you can write a rule for: required labels, allowed registries, no `latest` tags, resource limits |
+| **Nodes** | Bottlerocket or EKS-optimised AMIs, IMDSv2, SSM instead of SSH | Drift and direct node access |
+| **Runtime** | Amazon GuardDuty EKS Protection (audit logs) and Runtime Monitoring | Credential misuse, crypto mining, reverse shells, suspicious API calls |
+| **Audit** | EKS control plane logs (`audit`, `authenticator`) to CloudWatch, CloudTrail for the EKS API | Gaps in who-did-what |
+| **Account** | Service control policies, permission boundaries | Teams turning off logging, making the API endpoint public, or creating clusters outside approved Regions |
+| **Posture** | AWS Security Hub with the CIS Amazon EKS benchmark | Misconfigured clusters across the organisation |
+
+## Checklist
+
+- [ ] Authentication mode `API`; access entries for IAM roles only; no creator admin in production
+- [ ] Pod Identity (or IRSA) for every workload that calls AWS; IMDSv2 with hop limit 1
+- [ ] Default-deny network policies in every namespace
+- [ ] Secrets in Secrets Manager, delivered by the CSI driver or External Secrets; KMS key for etcd encryption
+- [ ] ECR enhanced scanning, immutable tags, signed images verified at admission
+- [ ] Pod Security `restricted` by default; Kyverno or Gatekeeper for org rules
+- [ ] GuardDuty EKS Protection and Runtime Monitoring on; audit logs shipped

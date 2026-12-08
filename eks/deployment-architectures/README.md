@@ -1,0 +1,78 @@
+# EKS deployment architectures
+
+Three decisions shape an EKS platform:
+
+1. How many clusters, and what each one is for.
+2. How you spread across Availability Zones and Regions.
+3. What runs your pods: managed node groups, Karpenter, Fargate or EKS Auto Mode.
+
+![Multi-region EKS: Route 53 sends traffic to an ALB in each Region; each Region has one cluster spread over three AZs, with Karpenter nodes, a managed node group for system add-ons, and Fargate for selected namespaces](diagrams/multi-region-multi-az.svg)
+
+*Two Regions, one cluster each, every cluster spread over three AZs. Route 53 picks the Region; the ALB and the scheduler spread load across AZs.*
+
+## 1. Single cluster or many
+
+| Pattern | What it looks like | Good for | Watch out for |
+|---------|-------------------|----------|---------------|
+| **One shared cluster** | All teams and environments share one cluster, split by namespace | Small teams, low cost, one thing to upgrade | One bad change or upgrade affects everyone. Namespaces are a weak boundary for untrusted tenants. |
+| **Cluster per environment** | `dev`, `staging`, `prod` clusters, often in separate AWS accounts | Most organisations. Clear blast radius, upgrades tested in dev first | More clusters to upgrade and keep in sync. Use GitOps (Argo CD or Flux) so they don't drift. |
+| **Cluster per team or tenant** | Each team or customer gets its own cluster | Hard isolation, compliance, per-tenant billing | Control plane cost per cluster, many upgrades, shared tooling needs a fleet approach. |
+| **Cells** | Many identical clusters, each serving a slice of users | Very large scale, limiting blast radius to one cell | Needs a routing layer and automation that treats clusters as cattle. |
+
+Put clusters in separate AWS accounts when they belong to different environments or teams. The account is the strongest boundary AWS gives you for IAM, quotas and billing.
+
+## 2. Availability Zones and Regions
+
+### Multi-AZ (do this always)
+
+The control plane already runs in three AZs. Your data plane should too.
+
+- Give the cluster subnets in at least three AZs.
+- Use `topologySpreadConstraints` with `topology.kubernetes.io/zone` so replicas land in different AZs. Add a `PodDisruptionBudget` so node drains and upgrades don't take all replicas at once.
+- EBS volumes live in one AZ. A pod with an EBS volume can only run in that AZ. For managed node groups, create one node group per AZ so the Cluster Autoscaler can add a node in the right AZ. Karpenter and Auto Mode handle this for you.
+- Cross-AZ traffic costs money ($0.01/GB each way). Topology-aware routing (`service.kubernetes.io/topology-mode: Auto`) keeps Service traffic in the same AZ where it can.
+- NAT gateways should be one per AZ, so losing an AZ doesn't cut egress for the others.
+
+### Multi-region
+
+Go multi-region for disaster recovery, data residency, or latency to users in other parts of the world. It is not needed for AZ failures.
+
+| Model | How it works | Recovery time | Cost and effort |
+|-------|--------------|---------------|-----------------|
+| **Backup and restore** | Back up manifests (Git) and volumes (AWS Backup or Velero). Rebuild in a second Region when needed. | Hours | Lowest |
+| **Pilot light / warm standby** | A smaller cluster runs in the second Region with the same GitOps config. Data is replicated. Scale up on failover. | Minutes | Medium |
+| **Active-active** | Full clusters in both Regions take traffic through Route 53 latency or failover routing, or AWS Global Accelerator. | Seconds to minutes | Highest. Data layer must handle writes in two Regions (DynamoDB global tables, Aurora Global Database). |
+
+The hard part of multi-region is data, not Kubernetes. Stateless services fail over easily. Databases and queues need their own replication design.
+
+## 3. Compute options
+
+![Compute options compared: managed node groups use EC2 Auto Scaling groups; Karpenter launches EC2 instances directly from pending pods; Fargate runs each pod in its own micro-VM; Auto Mode lets AWS run Karpenter-style nodes and core add-ons](diagrams/compute-options.svg)
+
+| | Managed node groups | Karpenter | Fargate | EKS Auto Mode |
+|---|---|---|---|---|
+| **Who manages nodes** | You pick instance types; AWS manages the Auto Scaling group and node upgrades | You install Karpenter; it picks instances per pod | AWS. No nodes visible | AWS runs nodes, Karpenter, VPC CNI, CoreDNS, EBS and load balancer controllers |
+| **Scaling** | Cluster Autoscaler, scales one node group at a time | Launches the best-fit instance in seconds, consolidates under-used nodes | Per pod | Built in, Karpenter-based |
+| **Instance choice** | Fixed list per group | Any type that matches the NodePool rules, incl. Spot and Graviton | Sized from pod requests (up to 16 vCPU, 120 GB) | NodePools, like Karpenter |
+| **DaemonSets** | Yes | Yes | No. Use sidecars | Yes |
+| **GPUs, privileged pods, EBS** | Yes | Yes | No GPUs, no privileged pods, no EBS (EFS only) | Yes |
+| **Upgrade effort** | Rolling update per group | Drift detection replaces old nodes | None | Nodes replaced automatically (max 21-day lifetime) |
+| **Cost** | EC2 price | EC2 price, usually lower through better bin-packing and Spot | Per-pod vCPU/GB price, higher per unit | EC2 price plus a management fee |
+
+### How to choose
+
+- **New cluster, small platform team:** EKS Auto Mode. You give up some control over AMIs and add-on versions in exchange for far less to run.
+- **You want control and low cost:** Karpenter on EC2. Run Karpenter itself on a small managed node group or on Fargate.
+- **Steady, predictable workloads or strict instance standards:** managed node groups.
+- **Spiky batch jobs or isolated tenants without node access:** Fargate for those namespaces, alongside one of the above.
+
+A common production mix: a small managed node group (two or three nodes across AZs) for system add-ons and Karpenter itself, Karpenter NodePools for everything else, and Fargate profiles for one or two namespaces that need per-pod isolation.
+
+## Checklist
+
+- [ ] Clusters split by environment, in separate AWS accounts
+- [ ] Subnets and nodes in at least three AZs; one NAT gateway per AZ
+- [ ] Topology spread constraints and PodDisruptionBudgets on every critical Deployment
+- [ ] Cluster config and workloads in Git, applied by GitOps
+- [ ] A tested recovery plan, with data replication sized to your recovery time objective
+- [ ] Upgrade cadence that keeps every cluster on standard support
