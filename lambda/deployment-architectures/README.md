@@ -68,6 +68,33 @@ Durable functions don't pay for compute while they wait.
 
 Use a managed runtime where you can. AWS patches it. For other languages, **bring your own language** with the OS-only runtime, or use a **customer-managed runtime** that you publish and patch yourself.
 
+## Patterns: real problems and how this solves them
+
+### Process upload spikes without losing events
+
+**Problem.** Upload spikes overwhelm the downstream database, and files that fail processing are silently dropped.
+
+**Solution.** S3 sends events to SQS, and Lambda polls the queue in batches. Maximum concurrency on the event source mapping caps how hard the function hits the database. Partial batch responses retry only failed messages, and messages that fail five times go to a dead-letter queue with an alarm.
+
+![S3 events go to SQS; Lambda processes batches with a concurrency cap, writes to DynamoDB and S3, and failures go to a DLQ with an alarm](diagrams/pattern-buffered-events.drawio.svg)
+
+**Watch out for**
+
+- Processing is asynchronous. If users need an answer in the same request, this is the wrong pattern.
+- Make processing idempotent: SQS can deliver a message more than once.
+
+### Ship new function versions safely
+
+**Problem.** Every deploy replaces the function for all users at once. A bad release takes the API down until someone notices and redeploys the old code.
+
+**Solution.** Clients call an alias, never a version. CodeDeploy publishes the new version, runs a pre-traffic test against it, shifts 10% of traffic for five minutes, then the rest. If an alarm fires, it sets the alias back to the old version.
+
+![API Gateway calls the live alias, which CodeDeploy shifts from version 41 to 42 with a canary, a pre-traffic hook and alarm rollback](diagrams/pattern-canary-alias.drawio.svg)
+
+**Watch out for**
+
+- Both versions run side by side during the shift, so schema and API changes must be backward compatible.
+- Alarms need enough traffic in five minutes to be meaningful; choose the canary size accordingly.
 ## Checklist
 
 - [ ] Function type matches the workload: Event, Web or MicroVM

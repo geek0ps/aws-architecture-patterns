@@ -57,6 +57,33 @@ What does the function need?
 └── Objects or records                     → S3 or DynamoDB through the SDK
 ```
 
+## Patterns: real problems and how this solves them
+
+### Pass large payloads between functions
+
+**Problem.** Payloads are several MB, but EventBridge events and Step Functions state are limited to 256 KB. Large messages fail or must be split.
+
+**Solution.** The claim check pattern. The producer writes the payload to S3 under a unique key and sends only a small event with the bucket, key, size and checksum. Consumers fetch the object when they need it, and a lifecycle rule deletes old payloads.
+
+![A producer writes the payload to S3 and sends a small EventBridge event; consumers read the object only if they need it](diagrams/pattern-claim-check.drawio.svg)
+
+**Watch out for**
+
+- Each consumer needs read access to the bucket, and every read costs a request.
+- Never overwrite a key; late consumers must read the version the event points to.
+
+### Make retried events safe to process twice
+
+**Problem.** SQS delivers at least once. After a timeout, the same payment message is processed twice and the customer is charged twice.
+
+**Solution.** Before doing the work, the function writes an IN_PROGRESS record to a DynamoDB idempotency table with a conditional put. Duplicates find the record and return the saved result instead of charging again. Powertools for AWS Lambda implements this, and the record expires with a TTL.
+
+![A payment function claims an idempotency key in DynamoDB before charging, so a duplicate SQS message returns the first result](diagrams/pattern-idempotency.drawio.svg)
+
+**Watch out for**
+
+- Choose the key carefully: it must be the same for a retry and different for a genuinely new request.
+- Pass an idempotency key to external APIs too, in case the function times out after charging.
 ## Checklist
 
 - [ ] Packages small; shared code in layers (zip) or the base image (containers)

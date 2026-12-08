@@ -80,6 +80,33 @@ Does the data need to outlive the pod?
 
 Also ask whether the data belongs in Kubernetes at all. A managed database (RDS, Aurora, DynamoDB) or a managed queue (SQS, MSK) usually costs less to run than a StatefulSet on EBS, and takes backup and failover off your plate.
 
+## Patterns: real problems and how this solves them
+
+### Run a database on EKS without losing data
+
+**Problem.** A team runs PostgreSQL on Kubernetes. Losing a node or an AZ must not lose data, and they need backups they can restore into another cluster.
+
+**Solution.** A StatefulSet with one replica per AZ. volumeClaimTemplates give each pod its own gp3 EBS volume in its AZ, and the database replicates between replicas, because an EBS volume never leaves its AZ. AWS Backup takes scheduled composite backups of the cluster state and the volumes and copies them to a second Region.
+
+![A three-replica PostgreSQL StatefulSet with a gp3 volume per AZ, database replication, and AWS Backup with a cross-Region copy](diagrams/pattern-stateful-database.drawio.svg)
+
+**Watch out for**
+
+- You own failover, upgrades and tuning. Amazon RDS or Aurora is simpler unless you need something they do not offer.
+- Use an operator (for example CloudNativePG) to handle promotion and replica rebuilds.
+
+### Keep GPUs busy with data from S3
+
+**Problem.** GPU nodes are the most expensive part of the cluster, but they sit idle waiting for data. Copying terabytes from S3 to every node before each run is slow.
+
+**Solution.** FSx for Lustre linked to the S3 bucket with a data repository association. Files load from S3 on first read, all training pods share one mount through the FSx CSI driver, and new checkpoints export back to S3. Inference pods read model weights straight from S3 with the Mountpoint for S3 CSI driver.
+
+![S3 linked to FSx for Lustre feeds GPU training pods; inference pods mount S3 read-only with Mountpoint](diagrams/pattern-ml-training-data.drawio.svg)
+
+**Watch out for**
+
+- Lustre is billed while it exists. Create it for a training run and delete it afterwards; S3 keeps the data.
+- Mountpoint does not support every POSIX operation and supports only static provisioning.
 ## Checklist
 
 - [ ] Default StorageClass is gp3, encrypted, `WaitForFirstConsumer`

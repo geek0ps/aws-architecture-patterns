@@ -67,6 +67,33 @@ Tasks in private subnets need a path to ECR, CloudWatch Logs, Secrets Manager an
 - For ECS Exec: `ssmmessages`
 - On EC2 instances: `ecs`, `ecs-agent` and `ecs-telemetry` so the agent can reach ECS
 
+## Patterns: real problems and how this solves them
+
+### Let services find and call each other
+
+**Problem.** Every microservice has its own internal load balancer, which costs money and adds a hop. Names are hard-coded, and one slow service causes timeouts everywhere.
+
+**Solution.** Service Connect. Services in one Cloud Map namespace call each other by short name. ECS adds a proxy to each task that balances across healthy tasks, retries failed requests, detects outliers and publishes per-service metrics, so internal load balancers are not needed.
+
+![frontend, orders and payments services call each other by short name through Service Connect proxies, with discovery in Cloud Map](diagrams/pattern-service-connect.drawio.svg)
+
+**Watch out for**
+
+- The proxy uses some CPU and memory in every task; include it in task sizing.
+- Service Connect works between ECS services. To reach other compute, or other accounts, use VPC Lattice.
+
+### Run tasks in private subnets without NAT
+
+**Problem.** Tasks in private subnets pull images and send logs through NAT gateways. NAT data charges are a large part of the bill, and security wants no internet path at all.
+
+**Solution.** Interface endpoints for ecr.api, ecr.dkr, CloudWatch Logs and Secrets Manager, and a gateway endpoint for S3, where ECR stores image layers. Tasks reach every AWS service they need privately, and the VPC needs no internet gateway or NAT.
+
+![A Fargate task in private subnets reaches ECR, CloudWatch Logs, Secrets Manager and S3 through VPC endpoints, with no NAT](diagrams/pattern-no-nat-endpoints.drawio.svg)
+
+**Watch out for**
+
+- Each interface endpoint costs per AZ per hour. With many VPCs, centralise them in a shared VPC.
+- Any other AWS service or internet API the app calls needs its own endpoint or a NAT path.
 ## Checklist
 
 - [ ] awsvpc mode, tasks in private subnets, no public IPs

@@ -57,6 +57,33 @@ A **code signing config** makes Lambda accept only code signed by an allowed **A
 | **Posture** | AWS Security Hub | Flags public function policies, deprecated runtimes and missing VPC config |
 | **Account** | Service control policies | Stop function URLs with `NONE` auth or deployments without code signing |
 
+## Patterns: real problems and how this solves them
+
+### Keep SaaS tenants apart in one function
+
+**Problem.** A SaaS app runs every tenant in the same function. Cached data or a query bug could leak one tenant's data to another, but a function per tenant does not scale.
+
+**Solution.** Lambda tenant isolation mode. API Gateway passes the tenant_id claim from the Cognito token in the X-Amz-Tenant-Id header, and Lambda reuses an execution environment only for the same tenant. The function assumes a role with a tenant session tag, and an IAM condition on the DynamoDB partition key limits each tenant to its own items.
+
+![API Gateway passes the tenant ID to a function in tenant isolation mode; each tenant gets its own environments and tenant-scoped DynamoDB access](diagrams/pattern-tenant-isolation.drawio.svg)
+
+**Watch out for**
+
+- Tenant isolation is set when you create the function and means more cold starts, since environments are not shared across tenants.
+- Isolated compute does not replace data isolation; keep the IAM condition.
+
+### Protect a public webhook endpoint
+
+**Problem.** A public webhook URL accepts any POST. Attackers can forge or flood events, and slow processing makes the sender time out and retry.
+
+**Solution.** AWS WAF allows only the sender's IP ranges and rate-limits. A small receiver function checks the HMAC signature and timestamp with a secret from Secrets Manager, queues valid events in SQS and returns 200 at once. A processor function does the real work and records event IDs so retries are ignored. Code signing ensures only signed code runs.
+
+![WAF and API Gateway front a receiver that verifies HMAC signatures and queues events in SQS for a processor that dedupes in DynamoDB](diagrams/pattern-secure-webhook.drawio.svg)
+
+**Watch out for**
+
+- Sender IP ranges change; automate the WAF IP set from the sender's published list.
+- Rotate the signing secret with the sender, accepting both secrets during the switch.
 ## Checklist
 
 - [ ] Resource-based policies with source account and source ARN conditions

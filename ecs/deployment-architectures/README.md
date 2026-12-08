@@ -60,6 +60,33 @@ Deploy images by digest, not by tag, so the revision you tested is the one that 
 - **Multi-Region:** run the same service in a second Region from the same infrastructure code. Route 53 or Global Accelerator picks the Region. As with any platform, the hard part is the data layer: use DynamoDB global tables or Aurora Global Database.
 - **Accounts:** put each environment (`dev`, `staging`, `prod`) in its own AWS account. Clusters are free, so split clusters by environment or team when it helps permissions and cost reporting.
 
+## Patterns: real problems and how this solves them
+
+### Scale workers with the queue backlog
+
+**Problem.** Jobs arrive in bursts. A fixed number of workers is too slow at peak and idle most of the day.
+
+**Solution.** An SQS queue in front of an ECS service on Fargate Spot. Target tracking on backlog per task (queue depth divided by running tasks, with metric math) adds tasks when the queue grows and removes them when it drains. Messages that fail five times move to a dead-letter queue.
+
+![An ECS worker service on Fargate Spot polls SQS and scales on backlog per task; poison messages go to a dead-letter queue](diagrams/pattern-queue-workers.drawio.svg)
+
+**Watch out for**
+
+- Make jobs safe to run twice: a stopped task's message comes back after the visibility timeout.
+- The backlog metric needs Container Insights for RunningTaskCount.
+
+### Run nightly jobs without an always-on server
+
+**Problem.** Nightly reports run on an EC2 instance that is idle 22 hours a day. Jobs have no retries, and a crash fails silently.
+
+**Solution.** EventBridge Scheduler starts a Step Functions workflow at a set time in a set time zone. Each step runs a Fargate task with the .sync integration, so the workflow waits for the task, retries on failure and enforces a timeout. A Catch sends failures to SNS.
+
+![EventBridge Scheduler starts Step Functions, which runs extract and report tasks on Fargate and alerts SNS on failure](diagrams/pattern-scheduled-batch.drawio.svg)
+
+**Watch out for**
+
+- Fargate tasks take a little while to start. That is fine for batch, not for jobs that must run every few seconds.
+- For many parallel jobs with queues and priorities, AWS Batch on Fargate may fit better.
 ## Checklist
 
 - [ ] Fargate by default; Fargate Spot with a base for interruptible work; Managed Instances for GPUs or large tasks

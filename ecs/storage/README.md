@@ -67,6 +67,33 @@ Does the data need to outlive the task?
     └── Structured data?                            → RDS, Aurora or DynamoDB
 ```
 
+## Patterns: real problems and how this solves them
+
+### Share uploaded files between tasks
+
+**Problem.** A CMS saves user uploads on the task's local disk. When the service scales or a task is replaced, files vanish or exist on only one task.
+
+**Solution.** One EFS file system, mounted by every task through an access point that fixes the POSIX user and directory. Each AZ has a mount target, traffic uses TLS and IAM authorization, and AWS Backup takes daily backups.
+
+![CMS tasks in two AZs mount one EFS file system through mount targets; AWS Backup backs it up daily](diagrams/pattern-shared-uploads-efs.drawio.svg)
+
+**Watch out for**
+
+- EFS latency is higher than local disk. Fine for uploads, not for a database.
+- For files users download, S3 with CloudFront is often simpler and cheaper.
+
+### Give each task a large, fast scratch disk
+
+**Problem.** Each transcoding job needs hundreds of GB of fast scratch space. Fargate ephemeral storage stops at 200 GiB, and a shared file system is slow and costly for scratch data.
+
+**Solution.** Configure an EBS volume in the ECS service. Every task gets its own new volume at launch, with the size, IOPS and throughput you choose, created from a snapshot that already holds the codecs or models. ECS deletes the volume when the task stops, and results go to S3.
+
+![Transcode tasks poll SQS, each with its own gp3 volume created from a snapshot at launch, and write results to S3](diagrams/pattern-ebs-scratch.drawio.svg)
+
+**Watch out for**
+
+- A volume created from a snapshot loads blocks from S3 on first read, so the first pass is slower.
+- A volume belongs to one task in one AZ; it is scratch, not shared storage.
 ## Checklist
 
 - [ ] Ephemeral storage sized for the task; nothing important kept there

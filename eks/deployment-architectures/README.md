@@ -66,6 +66,33 @@ The hard part of multi-region is data, not Kubernetes. Stateless services fail o
 
 A common production mix: a small managed node group (two or three nodes across AZs) for system add-ons and Karpenter itself, Karpenter NodePools for everything else, and Fargate profiles for one or two namespaces that need per-pod isolation.
 
+## Patterns: real problems and how this solves them
+
+### Cut compute cost with Spot
+
+**Problem.** Batch and web workloads run on On-Demand nodes sized for peak. Most of the compute bill pays for idle or overpriced capacity.
+
+**Solution.** Two Karpenter NodePools: a high-weight Spot pool that allows many instance families, sizes and AZs, and a low-weight On-Demand pool as fallback. Karpenter bin-packs pods, consolidates idle nodes, and drains a Spot node when EC2 sends the two-minute interruption notice. EKS Auto Mode runs Karpenter for you and handles interruptions; self-managed Karpenter needs the EventBridge rule and SQS queue.
+
+![Karpenter launches diversified Spot nodes, falls back to On-Demand, and drains nodes on a Spot interruption notice from EventBridge and SQS](diagrams/pattern-spot-cost.drawio.svg)
+
+**Watch out for**
+
+- Pods on Spot must tolerate being stopped with two minutes' notice. Use PodDisruptionBudgets and keep stateful and system pods on On-Demand.
+- The more instance types a NodePool allows, the less often Spot capacity runs out.
+
+### Run many clusters from one Git repository
+
+**Problem.** Each team builds clusters and cloud resources by hand. Settings drift between dev and prod, and nobody can say what is deployed where.
+
+**Solution.** A hub cluster in a platform account runs the managed Argo CD and ACK EKS Capabilities. Argo CD syncs every workload cluster from Git, using ApplicationSets so one entry adds a cluster. ACK creates the AWS resources (RDS, SQS, Aurora) from Kubernetes manifests in the target accounts. A change reaches dev first, and the same commit is promoted to production.
+
+![A hub cluster with managed Argo CD syncs dev and production clusters from Git, and ACK creates their AWS resources](diagrams/pattern-gitops-fleet.drawio.svg)
+
+**Watch out for**
+
+- The hub becomes critical: if it is down, nothing deploys (running workloads are unaffected).
+- Keep secrets out of Git. Reference them from Secrets Manager instead.
 ## Checklist
 
 - [ ] Clusters split by environment, in separate AWS accounts

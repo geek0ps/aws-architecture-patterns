@@ -85,6 +85,33 @@ Keep the source of truth in **AWS Secrets Manager** so rotation, auditing and cr
 | **Account** | Service control policies, permission boundaries | Teams turning off logging, making the API endpoint public, or creating clusters outside approved Regions |
 | **Posture** | AWS Security Hub with the CIS Amazon EKS benchmark | Misconfigured clusters across the organisation |
 
+## Patterns: real problems and how this solves them
+
+### Give each app only the AWS access it needs
+
+**Problem.** Every pod uses the node's IAM role, so a bug in any pod can read every bucket and table the node can reach.
+
+**Solution.** EKS Pod Identity. Each app runs with its own service account, and an association maps it to its own IAM role. The Pod Identity Agent exchanges the pod's token for temporary credentials, session tags allow ABAC policies, and blocking the metadata service stops pods falling back to the node role.
+
+![Two pods with their own service accounts get credentials for separate least-privilege roles through the Pod Identity Agent and EKS Auth API](diagrams/pattern-pod-identity.drawio.svg)
+
+**Watch out for**
+
+- Pod Identity does not work on Fargate pods; use IRSA there.
+- Associations are per cluster, so automate them with your cluster tooling.
+
+### Run only images you built and scanned
+
+**Problem.** Anyone with deploy access can run any public image. A compromised base image or a typo in a tag would go straight to production.
+
+**Solution.** CodeBuild builds the image and signs its digest with AWS Signer (Notation). ECR stores the image and signature, and Inspector scans it on push and when new CVEs appear. An admission policy (Kyverno, or Gatekeeper with the Notation plugin) rejects unsigned images and images from other registries, and GuardDuty Runtime Monitoring watches running containers.
+
+![CodeBuild signs images with AWS Signer, ECR and Inspector store and scan them, an admission policy verifies signatures, and GuardDuty watches at runtime](diagrams/pattern-image-supply-chain.drawio.svg)
+
+**Watch out for**
+
+- Run the admission policy in audit mode first, or it will block system images you forgot about.
+- Signing proves where an image came from, not that it is safe; keep scanning.
 ## Checklist
 
 - [ ] Authentication mode `API`; access entries for IAM roles only; no creator admin in production

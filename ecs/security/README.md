@@ -60,6 +60,33 @@ ECS Exec opens a shell or runs a command in a running container through Systems 
 | **Posture** | AWS Security Hub | Checks task definitions and services against ECS best-practice controls |
 | **Account** | Service control policies | Stop teams from turning off logging or running privileged containers |
 
+## Patterns: real problems and how this solves them
+
+### Rotate database passwords without redeploying
+
+**Problem.** Database passwords sit in environment variables in task definitions. Rotating one means a redeploy, so nobody rotates them.
+
+**Solution.** RDS manages the master password in Secrets Manager and rotates it. The app reads it at runtime from the Secrets Manager Agent sidecar on localhost, which fetches with the task role and caches it. The secret is encrypted with a customer managed KMS key.
+
+![An app reads its database password from a Secrets Manager Agent sidecar; RDS rotates the secret, KMS encrypts it](diagrams/pattern-secret-rotation.drawio.svg)
+
+**Watch out for**
+
+- Handle the moment of rotation: on a login failure, refresh the secret and retry once.
+- Secrets in the task definition are fine for values that never rotate; ECS reads them only at task start.
+
+### Detect a compromised task and contain it
+
+**Problem.** A vulnerable dependency lets an attacker run a crypto miner in a container. Nobody notices for weeks, and when they do, the task and its logs are gone.
+
+**Solution.** GuardDuty Runtime Monitoring adds a managed agent to Fargate tasks and raises findings on suspicious process, file and network activity. An EventBridge rule sends high-severity findings to a Lambda function that records the task's details and stops it, and SNS pages the on-call engineer. FireLens has already shipped the logs to an S3 bucket with Object Lock.
+
+![GuardDuty detects a threat in a Fargate task; EventBridge and Lambda stop the task and page on-call while FireLens keeps logs in S3](diagrams/pattern-runtime-threat-response.drawio.svg)
+
+**Watch out for**
+
+- Stopping the task removes the attacker but not the cause. Patch the image, or the replacement is vulnerable too.
+- Start with notify-only and add automatic stops once you trust the findings.
 ## Checklist
 
 - [ ] Separate task execution role and task role, one task role per service

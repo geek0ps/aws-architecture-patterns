@@ -96,6 +96,33 @@ A fully private cluster with no NAT gateway needs VPC endpoints for everything n
 
 Interface endpoints bill per AZ per hour. Share them from a central networking VPC through Route 53 Resolver and Transit Gateway when you have many clusters.
 
+## Patterns: real problems and how this solves them
+
+### Stop running out of pod IP addresses
+
+**Problem.** Every pod takes a VPC IP. The VPC got a /22 from the corporate IP plan, the subnets are full, and new pods are stuck in ContainerCreating.
+
+**Solution.** Add a secondary CIDR from 100.64.0.0/10 to the VPC and turn on VPC CNI custom networking. An ENIConfig per AZ puts pod ENIs in the new subnets, while nodes, load balancers and endpoints stay in the small routable range. Traffic leaving the VPC is translated to the node IP, so the corporate network never sees the pod range, and every VPC can reuse it.
+
+![Nodes use a small routable subnet; pods get IPs from a 100.64.0.0/16 secondary CIDR through custom networking and are SNATed on the way out](diagrams/pattern-ip-exhaustion.drawio.svg)
+
+**Watch out for**
+
+- Each node fits fewer pods, because the primary ENI no longer holds pod IPs.
+- An IPv6 cluster removes the limit entirely and is the better choice for new clusters that can use it.
+
+### Connect services across clusters and accounts
+
+**Problem.** Services in different clusters, VPCs and accounts need to call each other. The VPC CIDRs overlap, and peering every pair of VPCs does not scale.
+
+**Solution.** A VPC Lattice service network, shared from a network account with AWS RAM. Each cluster runs the AWS Gateway API Controller, so an HTTPRoute becomes a Lattice service. Callers use a DNS name, Lattice routes to pods, Lambda functions or EC2 instances, and IAM auth policies decide who may call what.
+
+![Clusters in three accounts publish services to a shared VPC Lattice service network and call each other by name with IAM auth policies](diagrams/pattern-vpc-lattice.drawio.svg)
+
+**Watch out for**
+
+- Lattice charges per service-hour, per GB and per request. For a few services inside one VPC, plain Kubernetes Services are cheaper.
+- Lattice handles HTTP, HTTPS, gRPC and TCP; it is not a general network path for everything.
 ## Checklist
 
 - [ ] Prefix delegation on; IP budget planned per AZ
