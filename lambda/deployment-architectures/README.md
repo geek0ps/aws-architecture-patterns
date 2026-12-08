@@ -1,0 +1,78 @@
+# Lambda deployment architectures
+
+Lambda now has three function types and two compute options. Four decisions shape a Lambda workload:
+
+1. Which function type: Event Function, Web Function or MicroVM.
+2. Which compute: default Lambda compute or Lambda Managed Instances.
+3. How long-running work is structured: one invocation, a durable function or Step Functions.
+4. How new versions reach production.
+
+![Lambda deployment: browsers reach a Web Function through CloudFront; a mobile app calls API Gateway, which invokes a live alias split 90/10 between two versions while CodeDeploy shifts weights; SQS feeds an Event Function on Managed Instances; EventBridge starts a durable function that runs a code step in a Lambda MicroVM](diagrams/lambda-deployment.drawio.svg)
+
+## 1. Function types
+
+| | Event Function | Web Function | MicroVM |
+|---|---|---|---|
+| **What it is** | The classic Lambda function: a handler called once per event | An ordinary HTTP server listening on a port | A Firecracker VM that keeps its memory and disk state, one per session or job |
+| **Invoked by** | Event sources, API Gateway, function URLs, the SDK | Its own HTTPS endpoint | Its own endpoint, or the MicroVM API |
+| **Requests per environment** | One at a time (default compute) | Up to 128 at once (default 64) | – |
+| **Duration** | Up to 30 minutes | Request timeout 30 seconds by default, 3 to 900 seconds | Up to 8 hours, including time suspended |
+| **Billing** | Requests plus GB-seconds | Active CPU time | Compute while running; only snapshot storage while suspended |
+| **Good for** | Event processing, glue code, APIs | Existing web apps and frameworks, APIs with many concurrent requests | Running untrusted or generated code, long interactive sessions |
+
+**Web Functions** run a normal web framework without an adapter. Endpoints are HomeRegion, MultiRegion or PerRegion, with `IamAuth` or `ApplicationManaged` auth. They reach a VPC through an egress network connector (HomeRegion only) and don't support PrivateLink. At launch they support Node.js 24 and 26, with Python 3.15 in preview.
+
+## 2. Compute: default or Managed Instances
+
+| | Default Lambda compute | Lambda Managed Instances |
+|---|---|---|
+| **Where it runs** | AWS-managed fleet | EC2 instances in your account, managed by Lambda through a capacity provider |
+| **Concurrency per environment** | One request | Many requests at once |
+| **Size** | Up to 10,240 MB memory | Up to 32 GB and 16 vCPU per environment, optional GPUs (`AcceleratorConfig`) |
+| **Scaling** | From zero, per request | Starts with 3 instances by default; scales on load |
+| **Pricing** | Per request and GB-second | EC2 price (Savings Plans apply) plus a management fee |
+| **Cold starts** | Yes, reduced by SnapStart or provisioned concurrency | Rare, instances stay warm |
+
+### How to choose
+
+- **Spiky, unpredictable or low traffic:** default compute. You pay nothing when idle.
+- **Steady, high-volume traffic:** Managed Instances. Multi-concurrency and EC2 pricing usually cost less at high utilisation.
+- **Needs a GPU:** Managed Instances.
+- **Web app with many simultaneous requests:** a Web Function.
+
+## 3. Long-running work
+
+| Option | What it does | Use it when |
+|--------|-------------|-------------|
+| **One invocation** | Up to 30 minutes | The job fits in one run |
+| **Durable functions** | Write a workflow as ordinary code. Lambda checkpoints each step and replays after a wait or failure. Workflows can run for up to a year | Multi-step processes in code: order handling, approvals, agent loops |
+| **AWS Step Functions** | Visual state machine calling Lambda and 200+ AWS services | Workflows that call many AWS services directly or need a visual audit trail |
+
+Durable functions don't pay for compute while they wait.
+
+## 4. Releases: versions and aliases
+
+- **Publish a version** for every release. Versions are immutable.
+- **Callers use an alias** (for example `live`), never `$LATEST`.
+- **Weighted aliases** send a share of traffic to the new version. **CodeDeploy** automates canary or linear shifts and rolls back on CloudWatch alarms.
+- Deploy with infrastructure as code: AWS SAM, CDK or Terraform.
+
+## Concurrency and cold starts
+
+- Each Region has a concurrency limit (1,000 by default). **Reserved concurrency** guarantees capacity for one function and caps it.
+- **Provisioned concurrency** keeps environments initialised for predictable latency.
+- **SnapStart** restores from a snapshot of an initialised environment. Supported for Java 11+, Python 3.12+ and .NET 8+. It doesn't work with provisioned concurrency, EFS, S3 Files or `/tmp` above 512 MB.
+- **Tenant isolation mode** keeps separate environments per tenant. See [security](../security/README.md).
+
+## Runtimes
+
+Use a managed runtime where you can. AWS patches it. For other languages, **bring your own language** with the OS-only runtime, or use a **customer-managed runtime** that you publish and patch yourself.
+
+## Checklist
+
+- [ ] Function type matches the workload: Event, Web or MicroVM
+- [ ] Managed Instances for steady high-volume or GPU work
+- [ ] Durable functions or Step Functions for multi-step workflows
+- [ ] Every release published as a version; callers use an alias; CodeDeploy canary with alarms
+- [ ] Reserved concurrency on critical functions; SnapStart or provisioned concurrency where latency matters
+- [ ] Runtimes upgraded before deprecation

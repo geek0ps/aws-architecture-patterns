@@ -1,0 +1,77 @@
+# ECS networking
+
+ECS networking decides how tasks get IP addresses, how traffic reaches them, and how services find each other. This guide covers:
+
+1. Network modes
+2. Subnets and IP planning
+3. Load balancers
+4. Service-to-service traffic
+5. Private access to AWS services
+
+![ECS networking: users reach an ALB in public subnets through an internet gateway; frontend and backend tasks run in private subnets, each with its own ENI and security group; Service Connect links frontend to backend; backend reaches AWS through VPC endpoints and a payments service in another account through VPC Lattice; NAT gateways handle other egress](diagrams/ecs-networking.drawio.svg)
+
+*Every task gets its own IP and security group. The ALB targets task IPs directly, and services call each other by short name through Service Connect.*
+
+## 1. Network modes
+
+| Mode | What a task gets | Works on | Use it when |
+|------|------------------|----------|-------------|
+| **awsvpc** | Its own ENI, private IP and security groups | Fargate (required), Managed Instances, EC2 | Almost always. Per-task security groups and VPC Flow Logs per task |
+| **bridge** | Docker's virtual network on the host; ports mapped to the host | EC2 only | Many small tasks per instance and you don't need per-task security groups |
+| **host** | The host's network stack directly | EC2 only | Very low network latency, one task per port per host |
+| **none** | No external network | EC2 | Batch jobs that need no network |
+
+Use `awsvpc` unless you have a reason not to. On EC2, turn on **ENI trunking** so an instance can run more awsvpc tasks than its normal ENI limit.
+
+## 2. Subnets and IP planning
+
+With awsvpc, every task uses one IP from the subnet. Plan for the peak task count during deployments, when old and new tasks run at the same time.
+
+| Subnet tier | Size per AZ | Holds |
+|-------------|-------------|-------|
+| Public | /24 | Internet-facing ALBs and NLBs, NAT gateways |
+| Private | /20 or larger | Tasks, internal load balancers, interface endpoints |
+
+- Run tasks in private subnets with `assignPublicIp` off. Use a NAT gateway per AZ or VPC endpoints for outbound traffic.
+- Give each service its own security group. Allow traffic from the load balancer's security group, and from other services' security groups, not from CIDR ranges.
+
+## 3. Load balancers
+
+| Option | Layer | Use it for |
+|--------|-------|------------|
+| **ALB** | 7 | HTTP, HTTPS and gRPC. Path and host routing, AWS WAF, ACM certificates, OIDC auth |
+| **NLB** | 4 | TCP, UDP and TLS, static IPs, PrivateLink endpoint services |
+| **No load balancer** | – | Queue workers and internal services reached through Service Connect |
+
+- With awsvpc, use target type `ip`. The load balancer sends traffic to each task's own IP.
+- One ALB can front many services through listener rules. You don't need one ALB per service.
+- Blue/green, canary and linear deployments use a production listener and a test listener. See [deployment architectures](../deployment-architectures/README.md).
+
+## 4. Service-to-service traffic
+
+| Option | How it works | Use it when |
+|--------|-------------|-------------|
+| **Service Connect** | ECS adds a managed proxy to each task. Clients call `http://backend:8080`; the proxy load balances, retries and reports metrics to CloudWatch | Recommended for services in the same namespace. No extra load balancer |
+| **Service discovery** | Registers task IPs in Cloud Map DNS. Clients resolve DNS and connect directly | Clients that need plain DNS, or non-ECS clients |
+| **Internal ALB** | A load balancer between services | Rich L7 routing or WAF between services |
+| **Amazon VPC Lattice** | Service network across VPCs and accounts, with IAM auth policies | Services owned by other teams or accounts, mixed ECS, EKS, Lambda and EC2 |
+
+AWS App Mesh reached end of support on 30 September 2026. Move ECS services that used it to Service Connect.
+
+## 5. Private access to AWS services
+
+Tasks in private subnets need a path to ECR, CloudWatch Logs, Secrets Manager and other AWS APIs. Use VPC endpoints instead of sending this traffic through NAT:
+
+- Gateway endpoint: `s3` (ECR image layers come from S3)
+- Interface endpoints: `ecr.api`, `ecr.dkr`, `logs`, plus `secretsmanager`, `ssm` and `kms` if you use them
+- For ECS Exec: `ssmmessages`
+- On EC2 instances: `ecs`, `ecs-agent` and `ecs-telemetry` so the agent can reach ECS
+
+## Checklist
+
+- [ ] awsvpc mode, tasks in private subnets, no public IPs
+- [ ] One security group per service, rules by security group reference
+- [ ] Subnets sized for peak task count during deployments
+- [ ] ALB target type `ip`, one ALB shared across services
+- [ ] Service Connect for service-to-service calls; VPC Lattice across accounts
+- [ ] VPC endpoints for ECR, S3 and CloudWatch Logs; NAT gateway per AZ for the rest

@@ -6,7 +6,7 @@ Three decisions shape an EKS platform:
 2. How you spread across Availability Zones and Regions.
 3. What runs your pods: managed node groups, Karpenter, Fargate or EKS Auto Mode.
 
-![Multi-region EKS: Route 53 sends traffic to an ALB in each Region; each Region has one cluster spread over three AZs, with Karpenter nodes, a managed node group for system add-ons, and Fargate for selected namespaces](diagrams/multi-region-multi-az.svg)
+![Multi-Region EKS: Route 53 sends users to an ALB in each Region; each Region runs one cluster over three AZs with Karpenter nodes; Aurora Global Database replicates data; the EKS Argo CD capability syncs both clusters from Git](diagrams/eks-multi-region.drawio.svg)
 
 *Two Regions, one cluster each, every cluster spread over three AZs. Route 53 picks the Region; the ALB and the scheduler spread load across AZs.*
 
@@ -15,7 +15,7 @@ Three decisions shape an EKS platform:
 | Pattern | What it looks like | Good for | Watch out for |
 |---------|-------------------|----------|---------------|
 | **One shared cluster** | All teams and environments share one cluster, split by namespace | Small teams, low cost, one thing to upgrade | One bad change or upgrade affects everyone. Namespaces are a weak boundary for untrusted tenants. |
-| **Cluster per environment** | `dev`, `staging`, `prod` clusters, often in separate AWS accounts | Most organisations. Clear blast radius, upgrades tested in dev first | More clusters to upgrade and keep in sync. Use GitOps (Argo CD or Flux) so they don't drift. |
+| **Cluster per environment** | `dev`, `staging`, `prod` clusters, often in separate AWS accounts | Most organisations. Clear blast radius, upgrades tested in dev first | More clusters to upgrade and keep in sync. Use GitOps (Argo CD or Flux) so they don't drift. The EKS Argo CD capability runs Argo CD for you. |
 | **Cluster per team or tenant** | Each team or customer gets its own cluster | Hard isolation, compliance, per-tenant billing | Control plane cost per cluster, many upgrades, shared tooling needs a fleet approach. |
 | **Cells** | Many identical clusters, each serving a slice of users | Very large scale, limiting blast radius to one cell | Needs a routing layer and automation that treats clusters as cattle. |
 
@@ -47,8 +47,6 @@ The hard part of multi-region is data, not Kubernetes. Stateless services fail o
 
 ## 3. Compute options
 
-![Compute options compared: managed node groups use EC2 Auto Scaling groups; Karpenter launches EC2 instances directly from pending pods; Fargate runs each pod in its own micro-VM; Auto Mode lets AWS run Karpenter-style nodes and core add-ons](diagrams/compute-options.svg)
-
 | | Managed node groups | Karpenter | Fargate | EKS Auto Mode |
 |---|---|---|---|---|
 | **Who manages nodes** | You pick instance types; AWS manages the Auto Scaling group and node upgrades | You install Karpenter; it picks instances per pod | AWS. No nodes visible | AWS runs nodes, Karpenter, VPC CNI, CoreDNS, EBS and load balancer controllers |
@@ -56,7 +54,7 @@ The hard part of multi-region is data, not Kubernetes. Stateless services fail o
 | **Instance choice** | Fixed list per group | Any type that matches the NodePool rules, incl. Spot and Graviton | Sized from pod requests (up to 16 vCPU, 120 GB) | NodePools, like Karpenter |
 | **DaemonSets** | Yes | Yes | No. Use sidecars | Yes |
 | **GPUs, privileged pods, EBS** | Yes | Yes | No GPUs, no privileged pods, no EBS (EFS only) | Yes |
-| **Upgrade effort** | Rolling update per group | Drift detection replaces old nodes | None | Nodes replaced automatically (max 21-day lifetime) |
+| **Upgrade effort** | Rolling update per group | Drift detection replaces old nodes | None | Nodes replaced automatically (14 days by default, up to 21) |
 | **Cost** | EC2 price | EC2 price, usually lower through better bin-packing and Spot | Per-pod vCPU/GB price, higher per unit | EC2 price plus a management fee |
 
 ### How to choose
@@ -76,3 +74,19 @@ A common production mix: a small managed node group (two or three nodes across A
 - [ ] Cluster config and workloads in Git, applied by GitOps
 - [ ] A tested recovery plan, with data replication sized to your recovery time objective
 - [ ] Upgrade cadence that keeps every cluster on standard support
+
+## Managed platform add-ons
+
+EKS Capabilities run common platform tools inside AWS instead of in your cluster:
+
+| Capability | What it does |
+|------------|-------------|
+| **Argo CD** | GitOps: syncs manifests from Git to one or many clusters |
+| **AWS Controllers for Kubernetes (ACK)** | Creates AWS resources (S3 buckets, RDS databases, SQS queues) from Kubernetes objects |
+| **kro** | Groups related Kubernetes and ACK resources into one reusable API |
+
+AWS patches and scales them, so they don't use node capacity or need upgrades from you.
+
+## Upgrades
+
+Each Kubernetes version gets about 14 months of standard support ($0.10 per cluster-hour) and 12 more months of extended support ($0.60 per cluster-hour). If a control plane upgrade causes problems, EKS can roll the cluster back to the previous version within 7 days. Test upgrades in a lower environment first anyway: add-ons and workloads don't roll back with the control plane.

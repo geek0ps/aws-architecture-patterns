@@ -2,7 +2,7 @@
 
 Pods are temporary. Anything that must outlive a pod needs a volume backed by an AWS storage service. Each service has a CSI driver that turns a `PersistentVolumeClaim` into real storage. This guide explains what each one is for.
 
-![Storage options by access pattern: EBS gives one pod in one AZ a block volume; EFS gives many pods in all AZs a shared NFS file system; FSx for Lustre feeds ML and HPC jobs from S3; FSx for NetApp ONTAP and OpenZFS serve enterprise file workloads; Mountpoint for S3 mounts a bucket for read-heavy access](diagrams/storage-options.svg)
+![Storage options by access pattern: EBS gives one pod in one AZ a block volume; EFS gives many pods in all AZs a shared NFS file system; FSx for Lustre feeds ML and HPC jobs from S3; FSx for NetApp ONTAP and OpenZFS serve enterprise file workloads; Mountpoint for S3 mounts a bucket for read-heavy access](diagrams/eks-storage.drawio.svg)
 
 ## The options
 
@@ -55,6 +55,15 @@ Mounts an S3 bucket into a pod as a file system.
 - Version 2 of the driver runs Mountpoint in its own pods (not on the host) and can share a local cache between pods on a node, which speeds up repeated reads.
 - Access uses the pod's IAM role (Pod Identity or IRSA), so you can scope each workload to its own bucket or prefix.
 
+## Amazon S3 Files (EFS CSI driver)
+
+S3 Files presents an S3 bucket as a shared file system with file semantics, and keeps the files and the bucket in sync. On EKS you mount it through the EFS CSI driver.
+
+- Use it when tools expect files but the data of record lives in S3: data preparation, ML pipelines, media processing.
+- Unlike Mountpoint for S3, it supports partial updates, appends and renames. Changes are staged in the file system and then written to S3.
+- A directory rename is instant on the file system but copies and deletes every object under that prefix in S3. Avoid renaming large directories.
+- Applications can keep using the S3 API on the same data.
+
 ## How to choose
 
 ```
@@ -65,6 +74,7 @@ Does the data need to outlive the pod?
     ├── Do many pods across AZs need to read and write? → EFS
     ├── Is it an ML/HPC job reading lots of data fast? → FSx for Lustre (linked to S3)
     ├── Is it mostly reading large objects?            → Mountpoint for S3
+    ├── Is it S3 data that tools must edit as files?   → S3 Files
     └── Do you need SMB, NetApp or ZFS features?       → FSx for ONTAP or OpenZFS
 ```
 

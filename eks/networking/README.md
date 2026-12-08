@@ -8,7 +8,7 @@ EKS networking is VPC networking. Pods get real VPC IP addresses, load balancers
 4. Service-to-service traffic and service mesh
 5. Private clusters and VPC endpoints
 
-![EKS VPC layout over three AZs: public subnets with the ALB and NAT gateways; private node subnets; a secondary 100.64.0.0/16 CIDR for pod subnets; VPC endpoints for ECR, S3, STS and CloudWatch Logs; and the EKS control plane reached through cross-account ENIs in the node subnets](diagrams/vpc-layout.svg)
+![EKS networking: an internet-facing ALB in public subnets sends traffic straight to pod IPs; nodes sit in private subnets and pods in a secondary 100.64.0.0/16 CIDR; the EKS control plane is reached through ENIs in the VPC; VPC endpoints serve ECR, S3 and STS; NAT gateways handle other egress](diagrams/eks-networking.drawio.svg)
 
 *A VPC that won't run out of IPs: routable node and load balancer subnets, plus a secondary CIDR just for pods.*
 
@@ -52,8 +52,6 @@ Rules that save pain later:
 
 The AWS Load Balancer Controller watches Kubernetes objects and creates AWS load balancers. EKS Auto Mode includes it.
 
-![Traffic into EKS: Route 53 to an internet-facing ALB with AWS WAF and an ACM certificate; ALB target type ip sends traffic straight to pod IPs; an NLB handles TCP/UDP; inside the cluster, services talk through kube-proxy, a mesh, or VPC Lattice](diagrams/ingress-paths.svg)
-
 | Option | Layer | Created from | Use it for |
 |--------|-------|--------------|------------|
 | **ALB** | 7 (HTTP/HTTPS, gRPC) | `Ingress` or Gateway API `HTTPRoute` | Web apps and APIs. Path and host routing, ACM certificates, AWS WAF, Cognito/OIDC auth |
@@ -65,7 +63,7 @@ Key settings:
 - **Target type `ip`** sends traffic from the load balancer straight to pod IPs. It skips the extra hop through a NodePort, and it is required for Fargate pods. Prefer it over `instance`.
 - **IngressGroup** (`alb.ingress.kubernetes.io/group.name`) lets many Ingress objects share one ALB, so you don't pay for one ALB per service.
 - **Readiness gates** stop rolling updates from removing old pods before the ALB has registered the new ones.
-- Gateway API is the successor to `Ingress`. The AWS Load Balancer Controller supports it for ALB and NLB, and the AWS Gateway API Controller maps it to Amazon VPC Lattice.
+- Gateway API is the successor to `Ingress`. Gateway API support in the AWS Load Balancer Controller is generally available for ALB (`HTTPRoute`, `GRPCRoute`) and NLB (`TCPRoute`, `UDPRoute`). The AWS Gateway API Controller maps it to Amazon VPC Lattice instead.
 
 ## 4. Service-to-service traffic and service mesh
 

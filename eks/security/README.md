@@ -9,7 +9,7 @@ EKS security has two identity systems that meet at the cluster: AWS IAM and Kube
 5. Images: scanning and signing
 6. Guardrails: admission policy, runtime detection, account controls
 
-![EKS security layers: humans and CI authenticate with IAM and are mapped to Kubernetes permissions through access entries; pods get AWS credentials from Pod Identity or IRSA; network policies limit pod-to-pod traffic; secrets come from Secrets Manager through the CSI driver or External Secrets; images are scanned in ECR and checked by admission policies; GuardDuty watches runtime and audit logs](diagrams/security-layers.svg)
+![EKS security layers: humans and CI authenticate with IAM and are mapped to Kubernetes permissions through access entries; pods get AWS credentials from Pod Identity or IRSA; network policies limit pod-to-pod traffic; secrets come from Secrets Manager through the CSI driver or External Secrets; images are scanned in ECR and checked by admission policies; GuardDuty watches runtime and audit logs](diagrams/eks-security.drawio.svg)
 
 ## 1. Access entries: who can use the cluster
 
@@ -32,9 +32,9 @@ Pods should never use the node's instance role for application access. Give each
 | **Role trust policy** | Different for every cluster | One trust policy (`pods.eks.amazonaws.com`) reused across clusters |
 | **Binding** | Annotation on the ServiceAccount | Pod Identity association, created through the EKS API |
 | **Session tags** | No | Yes: cluster name, namespace, service account. Use them in ABAC policies |
-| **Cross-account** | Trust the other account's OIDC provider | Built in with a target role on the association, or role chaining |
+| **Cross-account** | Trust the other account's OIDC provider | Built in: set `targetRoleArn` on the association and EKS chains into the other account's role |
 | **Works on** | EC2, Fargate, self-managed Kubernetes on AWS | EC2 and Auto Mode nodes. Not Fargate |
-| **Limits** | OIDC providers per account (100 by default), trust policy size | Associations per cluster |
+| **Limits** | OIDC providers per account (100 by default), trust policy size, STS request quota | Associations per cluster. Does not use your account's STS quota |
 
 Use Pod Identity for new work on EC2 nodes. Keep IRSA for Fargate pods and for tools that only support it.
 
@@ -47,7 +47,9 @@ Other rules:
 
 By default every pod can reach every other pod. Network policies change that.
 
-- The VPC CNI enforces standard Kubernetes `NetworkPolicy` with eBPF. Turn it on with `enableNetworkPolicy: "true"` in the add-on config. Calico and Cilium are alternatives with extra features (cluster-wide policies, DNS-based rules, L7).
+- The VPC CNI enforces standard Kubernetes `NetworkPolicy` with eBPF. Turn it on with `enableNetworkPolicy: "true"` in the add-on config.
+- With VPC CNI v1.21.1 or later on Kubernetes 1.29 or later, `ClusterNetworkPolicy` lets platform admins set cluster-wide rules that namespace owners can't override. DNS (FQDN) based egress rules work only on EKS Auto Mode nodes.
+- Calico and Cilium are alternatives with extra features, such as L7 rules.
 - Start with a **default-deny** policy in each namespace, then allow only the traffic each app needs, including DNS to CoreDNS.
 - Network policies work inside the cluster. For traffic from pods to RDS or other VPC resources, use **security groups for pods** (see [networking](../networking/README.md)) so the database can allow just that workload.
 

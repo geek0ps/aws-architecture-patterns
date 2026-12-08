@@ -4,9 +4,9 @@ Amazon Elastic Kubernetes Service (EKS) runs the Kubernetes control plane for yo
 
 | Topic | What it covers |
 |-------|----------------|
-| [Deployment architectures](deployment-architectures/README.md) | Single vs multi-cluster, multi-AZ, multi-region, and compute: managed node groups, Karpenter, Fargate, Auto Mode |
+| [Deployment architectures](deployment-architectures/README.md) | Single vs multi-cluster, multi-AZ, multi-region, compute (managed node groups, Karpenter, Fargate, Auto Mode), EKS Capabilities and upgrades |
 | [Networking](networking/README.md) | VPC CNI, subnets and IP planning, ingress with the AWS Load Balancer Controller, service mesh, private API endpoints |
-| [Storage](storage/README.md) | EBS CSI, EFS CSI, FSx, Mountpoint for Amazon S3, and when to use each |
+| [Storage](storage/README.md) | EBS CSI, EFS CSI, FSx, Mountpoint for Amazon S3, S3 Files, and when to use each |
 | [Security](security/README.md) | IRSA and Pod Identity, access entries, network policies, secrets, image scanning, guardrails |
 
 ## The shared responsibility split
