@@ -80,33 +80,72 @@ Does the data need to outlive the pod?
 
 Also ask whether the data belongs in Kubernetes at all. A managed database (RDS, Aurora, DynamoDB) or a managed queue (SQS, MSK) usually costs less to run than a StatefulSet on EBS, and takes backup and failover off your plate.
 
-## Patterns: real problems and how this solves them
+## Approaches compared
 
-### Run a database on EKS without losing data
+Most pods should be stateless. When they are not, the choice is about who shares the data and how it is read.
 
-**Problem.** A team runs PostgreSQL on Kubernetes. Losing a node or an AZ must not lose data, and they need backups they can restore into another cluster.
+### Where pod data lives
 
-**Solution.** A StatefulSet with one replica per AZ. volumeClaimTemplates give each pod its own gp3 EBS volume in its AZ, and the database replicates between replicas, because an EBS volume never leaves its AZ. AWS Backup takes scheduled composite backups of the cluster state and the volumes and copies them to a second Region.
+Block storage belongs to one pod in one AZ. File systems are shared. S3 is cheapest and largest, but is not a full file system.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. EBS volumes per pod (StatefulSet)](#option-a-ebs-volumes-per-pod-statefulset) | One pod needs its own fast block storage: databases, queues, search indexes. | You own failover, upgrades and tuning. Amazon RDS or Aurora is simpler unless you need something they do not offer. |
+| [B. EFS with the EFS CSI driver](#option-b-efs-with-the-efs-csi-driver) | Several pods need the same files at once (uploads, CMS media, shared config), across AZs or on Fargate. | Per-operation latency is higher than EBS; avoid databases and small random writes. |
+| [C. FSx for Lustre linked to S3](#option-c-fsx-for-lustre-linked-to-s3) | Many pods read large datasets at high throughput, such as GPU training. | Lustre is billed while it exists. Create it for a training run and delete it afterwards; S3 keeps the data. |
+| [D. Mountpoint for Amazon S3 CSI driver](#option-d-mountpoint-for-amazon-s3-csi-driver) | Data already lives in S3 and access is mostly large sequential reads: models, media, datasets. | No renames, appends or locks; writes only create new objects. |
+
+#### Option A: EBS volumes per pod (StatefulSet)
 
 ![A three-replica PostgreSQL StatefulSet with a gp3 volume per AZ, database replication, and AWS Backup with a cross-Region copy](diagrams/pattern-stateful-database.drawio.svg)
+
+**How it works.** A StatefulSet with one replica per AZ. volumeClaimTemplates give each pod its own gp3 EBS volume in its AZ, and the database replicates between replicas, because an EBS volume never leaves its AZ. AWS Backup takes scheduled composite backups of the cluster state and the volumes and copies them to a second Region.
+
+**Choose it when.** One pod needs its own fast block storage: databases, queues, search indexes.
 
 **Watch out for**
 
 - You own failover, upgrades and tuning. Amazon RDS or Aurora is simpler unless you need something they do not offer.
 - Use an operator (for example CloudNativePG) to handle promotion and replica rebuilds.
 
-### Keep GPUs busy with data from S3
+#### Option B: EFS with the EFS CSI driver
 
-**Problem.** GPU nodes are the most expensive part of the cluster, but they sit idle waiting for data. Copying terabytes from S3 to every node before each run is slow.
+![Pods in two AZs mount one EFS file system read-write through mount targets; the CSI driver creates an access point per PVC and AWS Backup protects it](diagrams/pattern-efs-shared.drawio.svg)
 
-**Solution.** FSx for Lustre linked to the S3 bucket with a data repository association. Files load from S3 on first read, all training pods share one mount through the FSx CSI driver, and new checkpoints export back to S3. Inference pods read model weights straight from S3 with the Mountpoint for S3 CSI driver.
+**How it works.** The EFS CSI driver creates an access point per PVC, with its own directory and POSIX user. Pods on any node in any AZ mount it read-write at the same time through a mount target in their AZ.
+
+**Choose it when.** Several pods need the same files at once (uploads, CMS media, shared config), across AZs or on Fargate.
+
+**Watch out for**
+
+- Per-operation latency is higher than EBS; avoid databases and small random writes.
+- Lifecycle policies move cold files to cheaper classes; turn them on.
+
+#### Option C: FSx for Lustre linked to S3
 
 ![S3 linked to FSx for Lustre feeds GPU training pods; inference pods mount S3 read-only with Mountpoint](diagrams/pattern-ml-training-data.drawio.svg)
+
+**How it works.** FSx for Lustre linked to the S3 bucket with a data repository association. Files load from S3 on first read, all training pods share one mount through the FSx CSI driver, and new checkpoints export back to S3. Inference pods read model weights straight from S3 with the Mountpoint for S3 CSI driver.
+
+**Choose it when.** Many pods read large datasets at high throughput, such as GPU training.
 
 **Watch out for**
 
 - Lustre is billed while it exists. Create it for a training run and delete it afterwards; S3 keeps the data.
 - Mountpoint does not support every POSIX operation and supports only static provisioning.
+
+#### Option D: Mountpoint for Amazon S3 CSI driver
+
+![Inference pods mount an S3 bucket read-only through the Mountpoint CSI driver, with S3 Express One Zone for hot data](diagrams/pattern-mountpoint-s3.drawio.svg)
+
+**How it works.** The Mountpoint for Amazon S3 CSI driver mounts a bucket (or prefix) as a file system. Reads become parallel ranged GETs, so large files stream straight from S3 with no copy step.
+
+**Choose it when.** Data already lives in S3 and access is mostly large sequential reads: models, media, datasets.
+
+**Watch out for**
+
+- No renames, appends or locks; writes only create new objects.
+- Static provisioning only: a PV points at an existing bucket.
 ## Checklist
 
 - [ ] Default StorageClass is gp3, encrypted, `WaitForFirstConsumer`

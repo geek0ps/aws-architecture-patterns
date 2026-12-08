@@ -67,28 +67,89 @@ Tasks in private subnets need a path to ECR, CloudWatch Logs, Secrets Manager an
 - For ECS Exec: `ssmmessages`
 - On EC2 instances: `ecs`, `ecs-agent` and `ecs-telemetry` so the agent can reach ECS
 
-## Patterns: real problems and how this solves them
+## Approaches compared
 
-### Let services find and call each other
+Two decisions: how outside traffic reaches your services, and how services call each other.
 
-**Problem.** Every microservice has its own internal load balancer, which costs money and adds a hop. Names are hard-coded, and one slow service causes timeouts everywhere.
+### Inbound: how clients reach the service
 
-**Solution.** Service Connect. Services in one Cloud Map namespace call each other by short name. ECS adds a proxy to each task that balances across healthy tasks, retries failed requests, detects outliers and publishes per-service metrics, so internal load balancers are not needed.
+A load balancer suits steady HTTP traffic. API Gateway adds API features and per-request pricing.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. One ALB for many services](#option-a-one-alb-for-many-services) | Most HTTP services. Sharing one ALB across services shares its cost. | An ALB costs money every hour even with no traffic. |
+| [B. API Gateway with a VPC link](#option-b-api-gateway-with-a-vpc-link) | You want API features (JWT auth, throttling, usage plans), or traffic is low and spiky. | Per-request pricing gets expensive at high, steady traffic. |
+
+#### Option A: One ALB for many services
+
+![An ALB in public subnets routes by host and path to the web and orders services; task security groups allow only the ALB](diagrams/pattern-alb-routing.drawio.svg)
+
+**How it works.** One internet-facing ALB terminates TLS and sends each request to a service's target group by host or path. Tasks register by IP and their security group allows only the ALB.
+
+**Choose it when.** Most HTTP services. Sharing one ALB across services shares its cost.
+
+**Watch out for**
+
+- An ALB costs money every hour even with no traffic.
+- Rule priorities across teams need an owner, or one team's rule shadows another's.
+
+#### Option B: API Gateway with a VPC link
+
+![An HTTP API with a JWT authorizer reaches private ECS services through a VPC link and Cloud Map, with no load balancer](diagrams/pattern-api-gateway-vpc-link.drawio.svg)
+
+**How it works.** An API Gateway HTTP API handles routing, JWT auth and throttling, then reaches private tasks through a VPC link. Routes point at Cloud Map services that ECS keeps up to date, so no load balancer is needed.
+
+**Choose it when.** You want API features (JWT auth, throttling, usage plans), or traffic is low and spiky.
+
+**Watch out for**
+
+- Per-request pricing gets expensive at high, steady traffic.
+- HTTP APIs time out after 30 seconds.
+
+### Service to service
+
+Inside one ECS namespace, Service Connect is simplest. Across accounts or compute types, VPC Lattice.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. Service Connect](#option-a-service-connect) | Callers and services are ECS services in the same namespace and you want retries, timeouts and metrics with no code. | The proxy uses some CPU and memory in every task; include it in task sizing. |
+| [B. VPC Lattice](#option-b-vpc-lattice) | Callers are in other VPCs or accounts, or use other compute. | Charged per service-hour, per GB and per request. |
+
+#### Option A: Service Connect
 
 ![frontend, orders and payments services call each other by short name through Service Connect proxies, with discovery in Cloud Map](diagrams/pattern-service-connect.drawio.svg)
+
+**How it works.** Service Connect. Services in one Cloud Map namespace call each other by short name. ECS adds a proxy to each task that balances across healthy tasks, retries failed requests, detects outliers and publishes per-service metrics, so internal load balancers are not needed.
+
+**Choose it when.** Callers and services are ECS services in the same namespace and you want retries, timeouts and metrics with no code.
 
 **Watch out for**
 
 - The proxy uses some CPU and memory in every task; include it in task sizing.
 - Service Connect works between ECS services. To reach other compute, or other accounts, use VPC Lattice.
 
-### Run tasks in private subnets without NAT
+#### Option B: VPC Lattice
+
+![Frontend tasks and a Lambda function in one account call an ECS service in another account by name through a shared Lattice service network](diagrams/pattern-vpc-lattice.drawio.svg)
+
+**How it works.** The ECS service lists a VPC Lattice target group, and ECS registers task IPs in it. Callers in any associated VPC or account, on ECS, EKS, EC2 or Lambda, reach it by DNS name, and auth policies decide who may call.
+
+**Choose it when.** Callers are in other VPCs or accounts, or use other compute.
+
+**Watch out for**
+
+- Charged per service-hour, per GB and per request.
+- Task security groups must allow the VPC Lattice prefix list.
+
+### More patterns: real problems and how to solve them
+
+#### Run tasks in private subnets without NAT
+
+![A Fargate task in private subnets reaches ECR, CloudWatch Logs, Secrets Manager and S3 through VPC endpoints, with no NAT](diagrams/pattern-no-nat-endpoints.drawio.svg)
 
 **Problem.** Tasks in private subnets pull images and send logs through NAT gateways. NAT data charges are a large part of the bill, and security wants no internet path at all.
 
 **Solution.** Interface endpoints for ecr.api, ecr.dkr, CloudWatch Logs and Secrets Manager, and a gateway endpoint for S3, where ECR stores image layers. Tasks reach every AWS service they need privately, and the VPC needs no internet gateway or NAT.
-
-![A Fargate task in private subnets reaches ECR, CloudWatch Logs, Secrets Manager and S3 through VPC endpoints, with no NAT](diagrams/pattern-no-nat-endpoints.drawio.svg)
 
 **Watch out for**
 

@@ -60,28 +60,80 @@ ECS Exec opens a shell or runs a command in a running container through Systems 
 | **Posture** | AWS Security Hub | Checks task definitions and services against ECS best-practice controls |
 | **Account** | Service control policies | Stop teams from turning off logging or running privileged containers |
 
-## Patterns: real problems and how this solves them
+## Approaches compared
 
-### Rotate database passwords without redeploying
+The main decision is how secrets reach the task. The patterns after it cover roles, access to running tasks, and threat response.
 
-**Problem.** Database passwords sit in environment variables in task definitions. Rotating one means a redeploy, so nobody rotates them.
+### Secrets: how values reach the task
 
-**Solution.** RDS manages the master password in Secrets Manager and rotates it. The app reads it at runtime from the Secrets Manager Agent sidecar on localhost, which fetches with the task role and caches it. The secret is encrypted with a customer managed KMS key.
+Both read from Secrets Manager or Parameter Store. They differ in when the value is read and how rotation reaches the app.
 
-![An app reads its database password from a Secrets Manager Agent sidecar; RDS rotates the secret, KMS encrypts it](diagrams/pattern-secret-rotation.drawio.svg)
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. Inject secrets at task start](#option-a-inject-secrets-at-task-start) | Values rarely change, or the app can only read environment variables. | Running tasks keep the old value; rotation needs a new deployment. |
+| [B. Workload Credentials Provider sidecar](#option-b-workload-credentials-provider-sidecar) | Secrets rotate and running tasks must pick up the new value without a redeploy. | Handle the moment of rotation: on a login failure, refresh the secret and retry once. |
+
+#### Option A: Inject secrets at task start
+
+![ECS reads Secrets Manager and Parameter Store with the execution role at task start and sets env vars; a rotation event triggers a new deployment](diagrams/pattern-secrets-injection.drawio.svg)
+
+**How it works.** The task definition's secrets list points at Secrets Manager secrets or Parameter Store parameters. At start, ECS fetches them with the execution role and sets environment variables.
+
+**Choose it when.** Values rarely change, or the app can only read environment variables.
+
+**Watch out for**
+
+- Running tasks keep the old value; rotation needs a new deployment.
+- Anyone who can exec into the container can read the env vars.
+
+#### Option B: Workload Credentials Provider sidecar
+
+![An app reads its database password from an AWS Workload Credentials Provider sidecar; RDS rotates the secret, KMS encrypts it](diagrams/pattern-secret-rotation.drawio.svg)
+
+**How it works.** RDS manages the master password in Secrets Manager and rotates it. The app reads it at runtime from the AWS Workload Credentials Provider (AWCP, formerly Secrets Manager Agent) sidecar on localhost, which fetches with the task role and caches it. The secret is encrypted with a customer managed KMS key.
+
+**Choose it when.** Secrets rotate and running tasks must pick up the new value without a redeploy.
 
 **Watch out for**
 
 - Handle the moment of rotation: on a login failure, refresh the secret and retry once.
 - Secrets in the task definition are fine for values that never rotate; ECS reads them only at task start.
 
-### Detect a compromised task and contain it
+### More patterns: real problems and how to solve them
+
+#### Three roles, three jobs
+
+![The execution role pulls images, writes logs and fetches injected secrets; the task role is the app's identity; the infrastructure role lets ECS manage EBS and Lattice](diagrams/pattern-iam-roles.drawio.svg)
+
+**How it works.** The execution role is used by ECS to start the task. The task role is the app's identity, one per service. The infrastructure role lets ECS manage EBS volumes, Lattice targets and Managed Instances.
+
+**Use it when.** Always.
+
+**Watch out for**
+
+- Never give the app the execution role: it can read every injected secret.
+- Scope task roles to exact resource ARNs.
+
+#### ECS Exec instead of SSH
+
+![An engineer with a tag-scoped IAM policy opens a shell in a task through Session Manager; CloudTrail and encrypted session logs record it](diagrams/pattern-ecs-exec.drawio.svg)
+
+**How it works.** ECS Exec opens a shell in a running container over Session Manager. IAM decides who may use it and on which tasks, CloudTrail records each session, and command output goes to S3 or CloudWatch Logs.
+
+**Use it when.** People need to debug live containers. Use it instead of SSH to EC2 hosts.
+
+**Watch out for**
+
+- Turn it on per service, and keep it off for production by default.
+- The task role needs ssmmessages permissions.
+
+#### Detect a compromised task and contain it
+
+![GuardDuty detects a threat in a Fargate task; EventBridge and Lambda stop the task and page on-call while FireLens keeps logs in S3](diagrams/pattern-runtime-threat-response.drawio.svg)
 
 **Problem.** A vulnerable dependency lets an attacker run a crypto miner in a container. Nobody notices for weeks, and when they do, the task and its logs are gone.
 
 **Solution.** GuardDuty Runtime Monitoring adds a managed agent to Fargate tasks and raises findings on suspicious process, file and network activity. An EventBridge rule sends high-severity findings to a Lambda function that records the task's details and stops it, and SNS pages the on-call engineer. FireLens has already shipped the logs to an S3 bucket with Object Lock.
-
-![GuardDuty detects a threat in a Fargate task; EventBridge and Lambda stop the task and page on-call while FireLens keeps logs in S3](diagrams/pattern-runtime-threat-response.drawio.svg)
 
 **Watch out for**
 

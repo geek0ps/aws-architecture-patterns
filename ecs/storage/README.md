@@ -67,33 +67,72 @@ Does the data need to outlive the task?
     └── Structured data?                            → RDS, Aurora or DynamoDB
 ```
 
-## Patterns: real problems and how this solves them
+## Approaches compared
 
-### Share uploaded files between tasks
+Tasks should be stateless where they can. When they need storage, pick by lifetime and by who shares it.
 
-**Problem.** A CMS saves user uploads on the task's local disk. When the service scales or a task is replaced, files vanish or exist on only one task.
+### Where task data lives
 
-**Solution.** One EFS file system, mounted by every task through an access point that fixes the POSIX user and directory. Each AZ has a mount target, traffic uses TLS and IAM authorization, and AWS Backup takes daily backups.
+Ephemeral storage and EBS live and die with one task. EFS is shared between tasks. S3 is for objects that outlive everything.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. Ephemeral volume shared by containers](#option-a-ephemeral-volume-shared-by-containers) | Containers in one task hand files to each other, and the data can be rebuilt. | Everything is lost when the task stops. |
+| [B. EBS volume per task](#option-b-ebs-volume-per-task) | Each task needs a large, fast disk of its own, up to 64 TiB, that does not outlive the task (or starts from a snapshot). | A volume created from a snapshot loads blocks from S3 on first read, so the first pass is slower. |
+| [C. EFS shared by tasks](#option-c-efs-shared-by-tasks) | Many tasks need the same files at once, across AZs. | EFS latency is higher than local disk. Fine for uploads, not for a database. |
+| [D. S3 with presigned URLs](#option-d-s3-with-presigned-urls) | Users upload or download large files and you want stateless tasks. | Validate the file after upload; a presigned URL only limits the key and lifetime. |
+
+#### Option A: Ephemeral volume shared by containers
+
+![An init container downloads inputs to a shared bind-mount volume, the app processes them, and a sidecar uploads results to S3](diagrams/pattern-ephemeral-shared.drawio.svg)
+
+**How it works.** Containers in one task share a bind-mount volume on Fargate's ephemeral storage (20 GiB by default, up to 200 GiB, encrypted, optionally with your KMS key). An init container prepares files, the app waits for it with dependsOn, and a sidecar ships results.
+
+**Choose it when.** Containers in one task hand files to each other, and the data can be rebuilt.
+
+**Watch out for**
+
+- Everything is lost when the task stops.
+- Not shared between tasks; use EFS for that.
+
+#### Option B: EBS volume per task
+
+![Transcode tasks poll SQS, each with its own gp3 volume created from a snapshot at launch, and write results to S3](diagrams/pattern-ebs-scratch.drawio.svg)
+
+**How it works.** Configure an EBS volume in the ECS service. Every task gets its own new volume at launch, with the size, IOPS and throughput you choose, created from a snapshot that already holds the codecs or models. ECS deletes the volume when the task stops, and results go to S3.
+
+**Choose it when.** Each task needs a large, fast disk of its own, up to 64 TiB, that does not outlive the task (or starts from a snapshot).
+
+**Watch out for**
+
+- A volume created from a snapshot loads blocks from S3 on first read, so the first pass is slower.
+- A volume belongs to one task in one AZ; it is scratch, not shared storage.
+
+#### Option C: EFS shared by tasks
 
 ![CMS tasks in two AZs mount one EFS file system through mount targets; AWS Backup backs it up daily](diagrams/pattern-shared-uploads-efs.drawio.svg)
+
+**How it works.** One EFS file system, mounted by every task through an access point that fixes the POSIX user and directory. Each AZ has a mount target, traffic uses TLS and IAM authorization, and AWS Backup takes daily backups.
+
+**Choose it when.** Many tasks need the same files at once, across AZs.
 
 **Watch out for**
 
 - EFS latency is higher than local disk. Fine for uploads, not for a database.
 - For files users download, S3 with CloudFront is often simpler and cheaper.
 
-### Give each task a large, fast scratch disk
+#### Option D: S3 with presigned URLs
 
-**Problem.** Each transcoding job needs hundreds of GB of fast scratch space. Fargate ephemeral storage stops at 200 GiB, and a shared file system is slow and costly for scratch data.
+![The API service returns a presigned URL, the browser uploads straight to S3, and S3 events queue work for a worker service](diagrams/pattern-s3-presigned.drawio.svg)
 
-**Solution.** Configure an EBS volume in the ECS service. Every task gets its own new volume at launch, with the size, IOPS and throughput you choose, created from a snapshot that already holds the codecs or models. ECS deletes the volume when the task stops, and results go to S3.
+**How it works.** The API returns a short-lived presigned URL and the client uploads straight to S3. S3 sends an event per object to SQS, and a worker service reads through a gateway endpoint and records metadata.
 
-![Transcode tasks poll SQS, each with its own gp3 volume created from a snapshot at launch, and write results to S3](diagrams/pattern-ebs-scratch.drawio.svg)
+**Choose it when.** Users upload or download large files and you want stateless tasks.
 
 **Watch out for**
 
-- A volume created from a snapshot loads blocks from S3 on first read, so the first pass is slower.
-- A volume belongs to one task in one AZ; it is scratch, not shared storage.
+- Validate the file after upload; a presigned URL only limits the key and lifetime.
+- Set CORS on the bucket for browser uploads.
 ## Checklist
 
 - [ ] Ephemeral storage sized for the task; nothing important kept there

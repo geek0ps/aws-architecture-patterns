@@ -66,33 +66,121 @@ The hard part of multi-region is data, not Kubernetes. Stateless services fail o
 
 A common production mix: a small managed node group (two or three nodes across AZs) for system add-ons and Karpenter itself, Karpenter NodePools for everything else, and Fargate profiles for one or two namespaces that need per-pod isolation.
 
-## Patterns: real problems and how this solves them
+## Approaches compared
 
-### Cut compute cost with Spot
+Two decisions shape how workloads run on EKS: what compute the pods run on, and how new versions get to the cluster.
 
-**Problem.** Batch and web workloads run on On-Demand nodes sized for peak. Most of the compute bill pays for idle or overpriced capacity.
+### Compute: what runs your pods
 
-**Solution.** Two Karpenter NodePools: a high-weight Spot pool that allows many instance families, sizes and AZs, and a low-weight On-Demand pool as fallback. Karpenter bin-packs pods, consolidates idle nodes, and drains a Spot node when EC2 sends the two-minute interruption notice. EKS Auto Mode runs Karpenter for you and handles interruptions; self-managed Karpenter needs the EventBridge rule and SQS queue.
+You can run pods on node groups you manage, on nodes AWS manages for you, or on no nodes at all. You can mix them in one cluster.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. Managed node groups with Cluster Autoscaler](#option-a-managed-node-groups-with-cluster-autoscaler) | You want fixed, predictable node shapes, already run node groups, or need a feature Karpenter and Auto Mode do not have yet. | Scaling takes minutes and is limited to the shapes you defined; many workload types mean many node groups. |
+| [B. EKS Auto Mode](#option-b-eks-auto-mode) | You want Karpenter-style scaling and patched nodes without running the controllers yourself. | There is a management fee per Auto Mode node on top of EC2. |
+| [C. Fargate profiles](#option-c-fargate-profiles) | You run a few small or bursty workloads and want zero node operations, or strong isolation between pods. | No DaemonSets, GPUs, EBS volumes, privileged pods or Pod Identity; use sidecars, EFS and IRSA instead. |
+| [D. Karpenter with Spot and On-Demand pools](#option-d-karpenter-with-spot-and-on-demand-pools) | Most of your bill is compute, workloads tolerate interruption, and you run Karpenter yourself or through Auto Mode. | Pods on Spot must tolerate being stopped with two minutes' notice. Use PodDisruptionBudgets and keep stateful and system pods on On-Demand. |
+
+#### Option A: Managed node groups with Cluster Autoscaler
+
+![Cluster Autoscaler raises the desired count of the managed node group whose instance shape fits a pending pod; EKS replaces nodes on updates](diagrams/pattern-node-groups.drawio.svg)
+
+**How it works.** Each managed node group is an Auto Scaling group with one instance shape. Cluster Autoscaler watches for pending pods, works out which group's shape fits, and raises that group's desired count. EKS drains and replaces nodes when you update the AMI or Kubernetes version.
+
+**Choose it when.** You want fixed, predictable node shapes, already run node groups, or need a feature Karpenter and Auto Mode do not have yet.
+
+**Watch out for**
+
+- Scaling takes minutes and is limited to the shapes you defined; many workload types mean many node groups.
+- Keep one instance shape per group, or the autoscaler's predictions go wrong.
+
+#### Option B: EKS Auto Mode
+
+![EKS Auto Mode turns pending pods, NodePools, Ingresses and PVCs into managed EC2 nodes, ALBs and EBS volumes that AWS runs in your account](diagrams/pattern-auto-mode.drawio.svg)
+
+**How it works.** AWS runs Karpenter, the load balancer controller, the EBS CSI driver, the VPC CNI and CoreDNS outside your cluster. You apply workloads and NodePools; Auto Mode launches Bottlerocket nodes, creates load balancers and volumes, and replaces nodes for patching at least every 21 days.
+
+**Choose it when.** You want Karpenter-style scaling and patched nodes without running the controllers yourself.
+
+**Watch out for**
+
+- There is a management fee per Auto Mode node on top of EC2.
+- No SSH or SSM on nodes, and a read-only root file system; tools that need host access will not work.
+
+#### Option C: Fargate profiles
+
+![Pods that match a Fargate profile run in their own micro VM with their own ENI, logging through the built-in Fluent Bit and storing shared files on EFS](diagrams/pattern-fargate.drawio.svg)
+
+**How it works.** A Fargate profile selects pods by namespace and labels. Each matching pod runs in its own micro VM with its own kernel and ENI, billed for the CPU and memory it requests. There are no nodes to patch or scale.
+
+**Choose it when.** You run a few small or bursty workloads and want zero node operations, or strong isolation between pods.
+
+**Watch out for**
+
+- No DaemonSets, GPUs, EBS volumes, privileged pods or Pod Identity; use sidecars, EFS and IRSA instead.
+- Per-pod pricing costs more than well-packed nodes for steady workloads.
+
+#### Option D: Karpenter with Spot and On-Demand pools
 
 ![Karpenter launches diversified Spot nodes, falls back to On-Demand, and drains nodes on a Spot interruption notice from EventBridge and SQS](diagrams/pattern-spot-cost.drawio.svg)
+
+**How it works.** Two Karpenter NodePools: a high-weight Spot pool that allows many instance families, sizes and AZs, and a low-weight On-Demand pool as fallback. Karpenter bin-packs pods, consolidates idle nodes, and drains a Spot node when EC2 sends the two-minute interruption notice. EKS Auto Mode runs Karpenter for you and handles interruptions; self-managed Karpenter needs the EventBridge rule and SQS queue.
+
+**Choose it when.** Most of your bill is compute, workloads tolerate interruption, and you run Karpenter yourself or through Auto Mode.
 
 **Watch out for**
 
 - Pods on Spot must tolerate being stopped with two minutes' notice. Use PodDisruptionBudgets and keep stateful and system pods on On-Demand.
 - The more instance types a NodePool allows, the less often Spot capacity runs out.
 
-### Run many clusters from one Git repository
+### Delivery: how releases reach the cluster
 
-**Problem.** Each team builds clusters and cloud resources by hand. Settings drift between dev and prod, and nobody can say what is deployed where.
+A pipeline can push changes into the cluster, or the cluster can pull them from Git. Either way, you can add progressive delivery on top.
 
-**Solution.** A hub cluster in a platform account runs the managed Argo CD and ACK EKS Capabilities. Argo CD syncs every workload cluster from Git, using ApplicationSets so one entry adds a cluster. ACK creates the AWS resources (RDS, SQS, Aurora) from Kubernetes manifests in the target accounts. A change reaches dev first, and the same commit is promoted to production.
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. Push from a pipeline](#option-a-push-from-a-pipeline) | You have a few clusters, already run pipelines, and want deploys to happen in order with tests between environments. | The pipeline holds credentials that can change the cluster, and needs network access to a private API endpoint. |
+| [B. GitOps with Argo CD](#option-b-gitops-with-argo-cd) | You run many clusters or accounts and want Git to be the single record of what is deployed, with drift corrected automatically. | The hub becomes critical: if it is down, nothing deploys (running workloads are unaffected). |
+| [C. Canary releases with Argo Rollouts](#option-c-canary-releases-with-argo-rollouts) | A bad release must reach only a few users and roll back without anyone watching. It works with either push or GitOps delivery. | Your metrics must be good enough to judge a canary on a small slice of traffic. |
+
+#### Option A: Push from a pipeline
+
+![CodePipeline and CodeBuild build and push an image to ECR, then a deploy job with an access entry runs helm upgrade against the cluster](diagrams/pattern-push-pipeline.drawio.svg)
+
+**How it works.** CI builds and tests the image, pushes it to ECR, then a deploy job runs helm upgrade (or kubectl apply) against the cluster. The job's IAM role is mapped to Kubernetes permissions with an access entry, often limited to one namespace.
+
+**Choose it when.** You have a few clusters, already run pipelines, and want deploys to happen in order with tests between environments.
+
+**Watch out for**
+
+- The pipeline holds credentials that can change the cluster, and needs network access to a private API endpoint.
+- Drift is invisible: a manual kubectl change stays until the next deploy overwrites it.
+
+#### Option B: GitOps with Argo CD
 
 ![A hub cluster with managed Argo CD syncs dev and production clusters from Git, and ACK creates their AWS resources](diagrams/pattern-gitops-fleet.drawio.svg)
+
+**How it works.** A hub cluster in a platform account runs the managed Argo CD and ACK EKS Capabilities. Argo CD syncs every workload cluster from Git, using ApplicationSets so one entry adds a cluster. ACK creates the AWS resources (RDS, SQS, Aurora) from Kubernetes manifests in the target accounts. A change reaches dev first, and the same commit is promoted to production.
+
+**Choose it when.** You run many clusters or accounts and want Git to be the single record of what is deployed, with drift corrected automatically.
 
 **Watch out for**
 
 - The hub becomes critical: if it is down, nothing deploys (running workloads are unaffected).
 - Keep secrets out of Git. Reference them from Secrets Manager instead.
+
+#### Option C: Canary releases with Argo Rollouts
+
+![Argo Rollouts shifts ALB traffic from stable to canary pods in steps and checks CloudWatch metrics before each step](diagrams/pattern-canary-rollouts.drawio.svg)
+
+**How it works.** A Rollout replaces the Deployment and lists canary steps. Through the AWS Load Balancer Controller it sets ALB target group weights, runs an analysis against CloudWatch or Prometheus at each step, and promotes or rolls back on its own.
+
+**Choose it when.** A bad release must reach only a few users and roll back without anyone watching. It works with either push or GitOps delivery.
+
+**Watch out for**
+
+- Your metrics must be good enough to judge a canary on a small slice of traffic.
+- Two versions run at once, so database changes must stay backward compatible.
 ## Checklist
 
 - [ ] Clusters split by environment, in separate AWS accounts

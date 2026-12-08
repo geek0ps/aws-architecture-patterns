@@ -60,28 +60,130 @@ Deploy images by digest, not by tag, so the revision you tested is the one that 
 - **Multi-Region:** run the same service in a second Region from the same infrastructure code. Route 53 or Global Accelerator picks the Region. As with any platform, the hard part is the data layer: use DynamoDB global tables or Aurora Global Database.
 - **Accounts:** put each environment (`dev`, `staging`, `prod`) in its own AWS account. Clusters are free, so split clusters by environment or team when it helps permissions and cost reporting.
 
-## Patterns: real problems and how this solves them
+## Approaches compared
 
-### Scale workers with the queue backlog
+Two decisions shape an ECS service: how a new version replaces the old one, and what capacity the tasks run on.
+
+### Release: how a new version goes live
+
+ECS has rolling, blue/green, canary and linear deployments built in. All of them roll back on the circuit breaker or CloudWatch alarms.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. Rolling update with circuit breaker](#option-a-rolling-update-with-circuit-breaker) | Most services: it needs nothing extra, and v1 and v2 can serve side by side for a few minutes. | Every user can hit v2 as soon as its first task is healthy; there is no test step. |
+| [B. Built-in blue/green](#option-b-built-in-bluegreen) | You need to test the new version on real infrastructure before users see it, and want rollback in seconds. It replaces CodeDeploy for ECS. | You pay for double capacity during the deployment and bake time. |
+| [C. Built-in canary and linear](#option-c-built-in-canary-and-linear) | A bad release should reach only a few users, and you have alarms that can judge the canary. | Low-traffic services may not produce enough canary requests to trip an alarm. |
+
+#### Option A: Rolling update with circuit breaker
+
+![ECS starts v2 tasks in the same target group, drains v1, and rolls back on the circuit breaker or CloudWatch alarms](diagrams/pattern-rolling-update.drawio.svg)
+
+**How it works.** The default. ECS starts new tasks beside the old ones (maximumPercent 200), waits for health checks, then drains and stops the old tasks. The deployment circuit breaker and CloudWatch alarms roll back automatically.
+
+**Choose it when.** Most services: it needs nothing extra, and v1 and v2 can serve side by side for a few minutes.
+
+**Watch out for**
+
+- Every user can hit v2 as soon as its first task is healthy; there is no test step.
+- Rollback means another rolling deployment, which takes minutes.
+
+#### Option B: Built-in blue/green
+
+![ECS starts a green copy behind a test listener, runs Lambda lifecycle hooks, swaps production to green, and keeps blue for instant rollback](diagrams/pattern-blue-green.drawio.svg)
+
+**How it works.** With the BLUE_GREEN strategy, ECS starts the full new revision, routes a test listener to it, runs your Lambda lifecycle hooks, then switches all production traffic at once. Blue keeps running during the bake time, so rollback is immediate.
+
+**Choose it when.** You need to test the new version on real infrastructure before users see it, and want rollback in seconds. It replaces CodeDeploy for ECS.
+
+**Watch out for**
+
+- You pay for double capacity during the deployment and bake time.
+- Needs an ALB or NLB with two target groups, Service Connect or VPC Lattice.
+
+#### Option C: Built-in canary and linear
+
+![ECS shifts 10 percent of ALB traffic to v2, checks alarms and lifecycle hooks, then shifts the rest](diagrams/pattern-canary-linear.drawio.svg)
+
+**How it works.** ECS shifts part of production traffic to the new revision: a canary slice then the rest, or equal linear steps with a bake time between. CloudWatch alarms roll back, and lifecycle hooks can gate each step.
+
+**Choose it when.** A bad release should reach only a few users, and you have alarms that can judge the canary.
+
+**Watch out for**
+
+- Low-traffic services may not produce enough canary requests to trip an alarm.
+- Both versions serve at once, so schema changes must stay compatible.
+
+### Capacity: what the tasks run on
+
+Capacity providers decide where tasks land. A service can use a strategy that mixes them.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. Fargate with Fargate Spot](#option-a-fargate-with-fargate-spot) | Stateless tasks that can stop at short notice: web tiers with a base, queue workers, CI jobs. | Spot capacity can be unavailable for a while; the base keeps the service up. |
+| [B. EC2 Auto Scaling group capacity provider](#option-b-ec2-auto-scaling-group-capacity-provider) | You need GPUs, specific instance types or daemon tasks, or run large steady fleets where EC2 pricing wins. | You own the AMI, patching and the launch template. |
+| [C. ECS Managed Instances](#option-c-ecs-managed-instances) | You want EC2 features (GPUs, large instances, bin packing) without running Auto Scaling groups, AMIs or patching. | There is a management fee on top of EC2, and no SSH. |
+
+#### Option A: Fargate with Fargate Spot
+
+![A capacity provider strategy keeps a base of tasks on Fargate and runs the rest on Fargate Spot, which can be reclaimed with a two-minute warning](diagrams/pattern-fargate-spot.drawio.svg)
+
+**How it works.** A capacity provider strategy keeps a base number of tasks on Fargate On-Demand and splits the rest by weight onto Fargate Spot. Spot tasks get SIGTERM two minutes before they are reclaimed, and ECS replaces them.
+
+**Choose it when.** Stateless tasks that can stop at short notice: web tiers with a base, queue workers, CI jobs.
+
+**Watch out for**
+
+- Spot capacity can be unavailable for a while; the base keeps the service up.
+- Handle SIGTERM: finish or hand back in-flight work within two minutes.
+
+#### Option B: EC2 Auto Scaling group capacity provider
+
+![Managed scaling uses the CapacityProviderReservation metric to grow an Auto Scaling group of GPU instances until pending tasks fit](diagrams/pattern-ec2-capacity.drawio.svg)
+
+**How it works.** ECS publishes a CapacityProviderReservation metric, and target tracking scales your Auto Scaling group to fit pending tasks. Managed termination protection and draining keep instances that still run tasks.
+
+**Choose it when.** You need GPUs, specific instance types or daemon tasks, or run large steady fleets where EC2 pricing wins.
+
+**Watch out for**
+
+- You own the AMI, patching and the launch template.
+- Bin-packing and placement strategies affect cost; review them.
+
+#### Option C: ECS Managed Instances
+
+![ECS chooses cost-effective or attribute-matched EC2 instances, packs tasks onto them, and patches by draining and replacing instances](diagrams/pattern-managed-instances.drawio.svg)
+
+**How it works.** ECS launches EC2 instances in your account for your tasks: the cheapest general-purpose fit by default, or instances that match attributes such as GPUs. It packs many tasks per instance and patches by draining and replacing instances.
+
+**Choose it when.** You want EC2 features (GPUs, large instances, bin packing) without running Auto Scaling groups, AMIs or patching.
+
+**Watch out for**
+
+- There is a management fee on top of EC2, and no SSH.
+- Instances are replaced for patching, so tasks must handle being moved.
+
+### More patterns: real problems and how to solve them
+
+#### Scale workers with the queue backlog
+
+![An ECS worker service on Fargate Spot polls SQS and scales on backlog per task; poison messages go to a dead-letter queue](diagrams/pattern-queue-workers.drawio.svg)
 
 **Problem.** Jobs arrive in bursts. A fixed number of workers is too slow at peak and idle most of the day.
 
 **Solution.** An SQS queue in front of an ECS service on Fargate Spot. Target tracking on backlog per task (queue depth divided by running tasks, with metric math) adds tasks when the queue grows and removes them when it drains. Messages that fail five times move to a dead-letter queue.
-
-![An ECS worker service on Fargate Spot polls SQS and scales on backlog per task; poison messages go to a dead-letter queue](diagrams/pattern-queue-workers.drawio.svg)
 
 **Watch out for**
 
 - Make jobs safe to run twice: a stopped task's message comes back after the visibility timeout.
 - The backlog metric needs Container Insights for RunningTaskCount.
 
-### Run nightly jobs without an always-on server
+#### Run nightly jobs without an always-on server
+
+![EventBridge Scheduler starts Step Functions, which runs extract and report tasks on Fargate and alerts SNS on failure](diagrams/pattern-scheduled-batch.drawio.svg)
 
 **Problem.** Nightly reports run on an EC2 instance that is idle 22 hours a day. Jobs have no retries, and a crash fails silently.
 
 **Solution.** EventBridge Scheduler starts a Step Functions workflow at a set time in a set time zone. Each step runs a Fargate task with the .sync integration, so the workflow waits for the task, retries on failure and enforces a timeout. A Catch sends failures to SNS.
-
-![EventBridge Scheduler starts Step Functions, which runs extract and report tasks on Fargate and alerts SNS on failure](diagrams/pattern-scheduled-batch.drawio.svg)
 
 **Watch out for**
 

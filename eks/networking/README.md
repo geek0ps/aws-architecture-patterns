@@ -96,33 +96,107 @@ A fully private cluster with no NAT gateway needs VPC endpoints for everything n
 
 Interface endpoints bill per AZ per hour. Share them from a central networking VPC through Route 53 Resolver and Transit Gateway when you have many clusters.
 
-## Patterns: real problems and how this solves them
+## Approaches compared
 
-### Stop running out of pod IP addresses
+Two networking decisions come up on every cluster: how traffic gets to your pods, and where pod IP addresses come from.
 
-**Problem.** Every pod takes a VPC IP. The VPC got a /22 from the corporate IP plan, the subnets are full, and new pods are stuck in ContainerCreating.
+### Exposing services
 
-**Solution.** Add a secondary CIDR from 100.64.0.0/10 to the VPC and turn on VPC CNI custom networking. An ENIConfig per AZ puts pod ENIs in the new subnets, while nodes, load balancers and endpoints stay in the small routable range. Traffic leaving the VPC is translated to the node IP, so the corporate network never sees the pod range, and every VPC can reuse it.
+Kubernetes Services and Ingresses become AWS load balancers or VPC Lattice services. Pick by protocol and by who the callers are.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. ALB Ingress with the Load Balancer Controller](#option-a-alb-ingress-with-the-load-balancer-controller) | You serve HTTP or gRPC and want host or path routing, TLS, WAF and login at the load balancer. | One ALB per Ingress gets expensive; use IngressGroups to share. |
+| [B. NLB for TCP, UDP and PrivateLink](#option-b-nlb-for-tcp-udp-and-privatelink) | Traffic is not HTTP, clients need fixed IPs to allow-list, or you offer a service to other accounts privately. | No path routing, WAF or OIDC; terminate TLS in the pod or on the NLB. |
+| [C. VPC Lattice with the Gateway API Controller](#option-c-vpc-lattice-with-the-gateway-api-controller) | Callers are in other clusters, VPCs or accounts, CIDRs overlap, or callers include Lambda and EC2. | Lattice charges per service-hour, per GB and per request. For a few services inside one VPC, plain Kubernetes Services are cheaper. |
+
+#### Option A: ALB Ingress with the Load Balancer Controller
+
+![An Ingress becomes an internet-facing ALB with host and path rules, WAF and an ACM certificate, routing straight to pod IPs](diagrams/pattern-alb-ingress.drawio.svg)
+
+**How it works.** The AWS Load Balancer Controller (built into Auto Mode) turns Ingress resources into an ALB with listener rules and IP target groups. IngressGroups let many Ingresses share one ALB. WAF, ACM certificates and OIDC login are set with annotations.
+
+**Choose it when.** You serve HTTP or gRPC and want host or path routing, TLS, WAF and login at the load balancer.
+
+**Watch out for**
+
+- One ALB per Ingress gets expensive; use IngressGroups to share.
+- Use readiness gates so rollouts wait until new pods are healthy in the target group.
+
+#### Option B: NLB for TCP, UDP and PrivateLink
+
+![A Service of type LoadBalancer becomes a public NLB with an Elastic IP per AZ, and an internal NLB behind an endpoint service shares it with a partner account](diagrams/pattern-nlb-service.drawio.svg)
+
+**How it works.** A Service of type LoadBalancer with the controller's annotations becomes an NLB with pod IP targets. It passes TCP and UDP, keeps the client IP and can have fixed Elastic IPs. An internal NLB behind a VPC endpoint service lets other accounts reach the Service over PrivateLink.
+
+**Choose it when.** Traffic is not HTTP, clients need fixed IPs to allow-list, or you offer a service to other accounts privately.
+
+**Watch out for**
+
+- No path routing, WAF or OIDC; terminate TLS in the pod or on the NLB.
+- PrivateLink charges per endpoint-hour and per GB on the consumer side.
+
+#### Option C: VPC Lattice with the Gateway API Controller
+
+![Clusters in three accounts publish services to a shared VPC Lattice service network and call each other by name with IAM auth policies](diagrams/pattern-vpc-lattice.drawio.svg)
+
+**How it works.** A VPC Lattice service network, shared from a network account with AWS RAM. Each cluster runs the AWS Gateway API Controller, so an HTTPRoute becomes a Lattice service. Callers use a DNS name, Lattice routes to pods, Lambda functions or EC2 instances, and IAM auth policies decide who may call what.
+
+**Choose it when.** Callers are in other clusters, VPCs or accounts, CIDRs overlap, or callers include Lambda and EC2.
+
+**Watch out for**
+
+- Lattice charges per service-hour, per GB and per request. For a few services inside one VPC, plain Kubernetes Services are cheaper.
+- Lattice handles HTTP, HTTPS, gRPC and TCP; it is not a general network path for everything.
+
+### Pod IP addresses
+
+By default every pod takes an IP from the node's subnet. When that runs out, you have three ways out.
+
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. Prefix delegation](#option-a-prefix-delegation) | Nodes hit their pod limit before running out of CPU or memory, and the subnets still have room. | Each prefix needs 16 contiguous free addresses; reserve them with a subnet CIDR reservation in busy subnets. |
+| [B. Custom networking with a secondary CIDR](#option-b-custom-networking-with-a-secondary-cidr) | Subnets are full, the corporate IP plan cannot give you more, and you must stay on IPv4. | Each node fits fewer pods, because the primary ENI no longer holds pod IPs. |
+| [C. IPv6 cluster](#option-c-ipv6-cluster) | You are building a new cluster and IP space is tight. It removes pod IP limits for good. | The IP family is fixed when the cluster is created; existing IPv4 clusters need a new cluster. |
+
+#### Option A: Prefix delegation
+
+![The VPC CNI asks EC2 for /28 prefixes on the node ENI, so an m5.large goes from 29 to the recommended 110 pods](diagrams/pattern-prefix-delegation.drawio.svg)
+
+**How it works.** With ENABLE_PREFIX_DELEGATION, the VPC CNI assigns /28 prefixes (16 addresses each) to node ENIs instead of single IPs. Nodes fit many more pods, and pods still get normal VPC addresses.
+
+**Choose it when.** Nodes hit their pod limit before running out of CPU or memory, and the subnets still have room.
+
+**Watch out for**
+
+- Each prefix needs 16 contiguous free addresses; reserve them with a subnet CIDR reservation in busy subnets.
+- It uses addresses faster, so it does not help when the subnets themselves are full.
+
+#### Option B: Custom networking with a secondary CIDR
 
 ![Nodes use a small routable subnet; pods get IPs from a 100.64.0.0/16 secondary CIDR through custom networking and are SNATed on the way out](diagrams/pattern-ip-exhaustion.drawio.svg)
+
+**How it works.** Add a secondary CIDR from 100.64.0.0/10 to the VPC and turn on VPC CNI custom networking. An ENIConfig per AZ puts pod ENIs in the new subnets, while nodes, load balancers and endpoints stay in the small routable range. Traffic leaving the VPC is translated to the node IP, so the corporate network never sees the pod range, and every VPC can reuse it.
+
+**Choose it when.** Subnets are full, the corporate IP plan cannot give you more, and you must stay on IPv4.
 
 **Watch out for**
 
 - Each node fits fewer pods, because the primary ENI no longer holds pod IPs.
 - An IPv6 cluster removes the limit entirely and is the better choice for new clusters that can use it.
 
-### Connect services across clusters and accounts
+#### Option C: IPv6 cluster
 
-**Problem.** Services in different clusters, VPCs and accounts need to call each other. The VPC CIDRs overlap, and peering every pair of VPCs does not scale.
+![In a dual-stack VPC, pods get IPv6 addresses from a /80 per node, leave through an egress-only internet gateway, and reach IPv4 through the node's IPv4 address](diagrams/pattern-ipv6.drawio.svg)
 
-**Solution.** A VPC Lattice service network, shared from a network account with AWS RAM. Each cluster runs the AWS Gateway API Controller, so an HTTPRoute becomes a Lattice service. Callers use a DNS name, Lattice routes to pods, Lambda functions or EC2 instances, and IAM auth policies decide who may call what.
+**How it works.** An IPv6 cluster gives every pod a globally unique IPv6 address from a /80 prefix per node. A dual-stack ALB serves IPv4 and IPv6 clients; pods reach IPv4 destinations through the node's IPv4 address and a NAT gateway.
 
-![Clusters in three accounts publish services to a shared VPC Lattice service network and call each other by name with IAM auth policies](diagrams/pattern-vpc-lattice.drawio.svg)
+**Choose it when.** You are building a new cluster and IP space is tight. It removes pod IP limits for good.
 
 **Watch out for**
 
-- Lattice charges per service-hour, per GB and per request. For a few services inside one VPC, plain Kubernetes Services are cheaper.
-- Lattice handles HTTP, HTTPS, gRPC and TCP; it is not a general network path for everything.
+- The IP family is fixed when the cluster is created; existing IPv4 clusters need a new cluster.
+- Check every add-on and tool for IPv6 support before you commit.
 ## Checklist
 
 - [ ] Prefix delegation on; IP budget planned per AZ

@@ -59,33 +59,86 @@ Without a NAT gateway or a VPC endpoint, a VPC function cannot reach AWS APIs at
 - **Attach** when the function must reach private resources.
 - **Don't attach** when it only calls public AWS APIs and the internet. You avoid NAT costs and ENI setup.
 
-## Patterns: real problems and how this solves them
+## Approaches compared
 
-### Connect Lambda to a relational database at scale
+The main decision is how callers reach the function. The patterns after it cover how the function reaches private resources.
 
-**Problem.** A traffic spike scales Lambda to hundreds of environments. Each opens its own connection, the database hits max_connections, and requests fail.
+### Front door: how callers reach the function
 
-**Solution.** Put RDS Proxy between the function and Aurora. Functions connect with IAM authentication, the proxy multiplexes their connections onto a small pool, a read-only endpoint sends reads to replicas, and the proxy reads database credentials from Secrets Manager.
+Public, private and cross-account callers each have a natural front door.
 
-![A Lambda function in private subnets connects through RDS Proxy to an Aurora writer and replica; the proxy reads credentials from Secrets Manager](diagrams/pattern-rds-proxy.drawio.svg)
+| Option | Choose it when | Watch out |
+|---|---|---|
+| [A. CloudFront in front of a function URL](#option-a-cloudfront-in-front-of-a-function-url) | One function serves an API or web app and you want a cheap front door with WAF and a custom domain. | For PUT and POST, clients must send a payload hash header. |
+| [B. Private API Gateway](#option-b-private-api-gateway) | Only callers in your VPCs or connected networks may reach the API. | Private APIs are REST APIs only; HTTP APIs cannot be private. |
+| [C. Lambda behind VPC Lattice](#option-c-lambda-behind-vpc-lattice) | Containers or instances elsewhere must call a function privately, and you already use Lattice. | Lattice charges per service-hour, per GB and per request. |
+
+#### Option A: CloudFront in front of a function URL
+
+![CloudFront serves the site from S3 and signs /api requests to a function URL with origin access control; direct calls to the URL get 403](diagrams/pattern-cloudfront-function-url.drawio.svg)
+
+**How it works.** CloudFront serves the site from S3 and sends /api requests to a function URL with origin access control, which signs them with SigV4. The function's resource policy allows only that distribution.
+
+**Choose it when.** One function serves an API or web app and you want a cheap front door with WAF and a custom domain.
 
 **Watch out for**
 
-- The proxy adds a little latency and costs per vCPU of the database.
-- Long transactions and session state pin connections and reduce the pooling benefit.
+- For PUT and POST, clients must send a payload hash header.
+- No API Gateway features such as usage plans or request validation.
 
-### An internal API the internet cannot reach
-
-**Problem.** An internal API must be reachable from the corporate network and VPCs, never from the internet, and the team does not want to run servers or load balancers.
-
-**Solution.** A private REST API in API Gateway, reached only through an execute-api interface endpoint. Corporate traffic arrives over Direct Connect or VPN, a Route 53 Resolver inbound endpoint answers DNS from on premises, and the API's resource policy allows calls only from that endpoint.
+#### Option B: Private API Gateway
 
 ![Corporate traffic reaches a private API Gateway API over Direct Connect through an execute-api endpoint; Lambda behind it calls DynamoDB](diagrams/pattern-private-api.drawio.svg)
+
+**How it works.** A private REST API in API Gateway, reached only through an execute-api interface endpoint. Corporate traffic arrives over Direct Connect or VPN, a Route 53 Resolver inbound endpoint answers DNS from on premises, and the API's resource policy allows calls only from that endpoint.
+
+**Choose it when.** Only callers in your VPCs or connected networks may reach the API.
 
 **Watch out for**
 
 - Private APIs are REST APIs only; HTTP APIs cannot be private.
 - Every client network needs a route and DNS to the endpoint, so plan this with the network team.
+
+#### Option C: Lambda behind VPC Lattice
+
+![EKS pods and an EC2 app in one account call a pricing function in another account through a shared Lattice service network with an auth policy](diagrams/pattern-vpc-lattice.drawio.svg)
+
+**How it works.** A VPC Lattice service with a Lambda target group lets callers in other VPCs and accounts invoke the function over HTTP by name. Auth policies decide who may call; the function needs no VPC config.
+
+**Choose it when.** Containers or instances elsewhere must call a function privately, and you already use Lattice.
+
+**Watch out for**
+
+- Lattice charges per service-hour, per GB and per request.
+- Callers must sign requests with SigV4 when the auth policy requires IAM.
+
+### More patterns: real problems and how to solve them
+
+#### Lambda in a VPC with endpoints
+
+![A function with VPC config reaches Aurora through Hyperplane ENIs, AWS services through gateway and interface endpoints, and the internet only through NAT](diagrams/pattern-vpc-access.drawio.svg)
+
+**How it works.** The function is attached to private subnets and a security group. Lambda creates shared Hyperplane ENIs, so it can reach databases and internal services; endpoints reach AWS services, and only internet traffic needs NAT.
+
+**Use it when.** The function must reach private resources such as RDS, ElastiCache or internal services.
+
+**Watch out for**
+
+- A function in a VPC has no internet access until you add NAT or endpoints.
+- Do not attach functions that only call AWS APIs; it adds cost and complexity for nothing.
+
+#### Connect Lambda to a relational database at scale
+
+![A Lambda function in private subnets connects through RDS Proxy to an Aurora writer and replica; the proxy reads credentials from Secrets Manager](diagrams/pattern-rds-proxy.drawio.svg)
+
+**Problem.** A traffic spike scales Lambda to hundreds of environments. Each opens its own connection, the database hits max_connections, and requests fail.
+
+**Solution.** Put RDS Proxy between the function and Aurora. Functions connect with IAM authentication, the proxy multiplexes their connections onto a small pool, a read-only endpoint sends reads to replicas, and the proxy reads database credentials from Secrets Manager.
+
+**Watch out for**
+
+- The proxy adds a little latency and costs per vCPU of the database.
+- Long transactions and session state pin connections and reduce the pooling benefit.
 ## Checklist
 
 - [ ] API Gateway or a function URL with `AWS_IAM` for each public entry point; WAF on public APIs
