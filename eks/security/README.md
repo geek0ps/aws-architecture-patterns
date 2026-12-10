@@ -38,6 +38,8 @@ Pods should never use the node's instance role for application access. Give each
 
 Use Pod Identity for new work on EC2 nodes. Keep IRSA for Fargate pods and for tools that only support it.
 
+For pods that call other clouds, SaaS APIs or each other without stored secrets, see [keyless workload identity](../../multi-cloud/keyless-workload-identity/README.md).
+
 Other rules:
 
 - **Block pods from the node's role.** Require IMDSv2 and set the hop limit to 1 on node launch templates, so pods in their own network namespace can't reach the instance metadata service.

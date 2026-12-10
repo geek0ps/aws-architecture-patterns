@@ -12,13 +12,14 @@ Each service has its own folder. Inside it, each topic is a folder with a README
 | [Amazon ECS](ecs/README.md) | [Deployment architectures](ecs/deployment-architectures/README.md) · [Networking](ecs/networking/README.md) · [Storage](ecs/storage/README.md) · [Security](ecs/security/README.md) |
 | [AWS Lambda](lambda/README.md) | [Deployment architectures](lambda/deployment-architectures/README.md) · [Networking](lambda/networking/README.md) · [Storage](lambda/storage/README.md) · [Security](lambda/security/README.md) |
 
-## Multi-account patterns
+## Multi-account and multi-cloud patterns
 
-Designs that cross accounts and combine several services to solve one problem.
+Designs that cross accounts or clouds and combine several services to solve one problem.
 
 | Pattern | The problem it solves |
 |---------|-----------------------|
 | [Per-pod egress control](multi-account/egress-control/README.md) | A compromised package in one pod can send credentials anywhere on the internet |
+| [Keyless workload identity](multi-cloud/keyless-workload-identity/README.md) | API keys for other clouds and SaaS tools sit in secret stores and keep working after they leak |
 
 ## Approaches
 
@@ -75,6 +76,8 @@ Each topic compares the main ways to solve each decision, side by side: a table,
 ├── lambda/                       # same shape as eks/
 ├── multi-account/                # patterns that cross accounts and services
 │   └── egress-control/
+├── multi-cloud/                  # patterns that reach other clouds and SaaS
+│   └── keyless-workload-identity/
 └── scripts/
     └── check-diagrams.py         # checks images exist and are editable
 ```
