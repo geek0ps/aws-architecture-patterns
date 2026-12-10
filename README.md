@@ -12,6 +12,14 @@ Each service has its own folder. Inside it, each topic is a folder with a README
 | [Amazon ECS](ecs/README.md) | [Deployment architectures](ecs/deployment-architectures/README.md) · [Networking](ecs/networking/README.md) · [Storage](ecs/storage/README.md) · [Security](ecs/security/README.md) |
 | [AWS Lambda](lambda/README.md) | [Deployment architectures](lambda/deployment-architectures/README.md) · [Networking](lambda/networking/README.md) · [Storage](lambda/storage/README.md) · [Security](lambda/security/README.md) |
 
+## Multi-account patterns
+
+Designs that cross accounts and combine several services to solve one problem.
+
+| Pattern | The problem it solves |
+|---------|-----------------------|
+| [Per-pod egress control](multi-account/egress-control/README.md) | A compromised package in one pod can send credentials anywhere on the internet |
+
 ## Approaches
 
 Each topic compares the main ways to solve each decision, side by side: a table, then one diagram per option with when to choose it and what to watch out for. Some topics add patterns that solve one specific problem.
@@ -65,6 +73,8 @@ Each topic compares the main ways to solve each decision, side by side: a table,
 │   └── security/
 ├── ecs/                          # same shape as eks/
 ├── lambda/                       # same shape as eks/
+├── multi-account/                # patterns that cross accounts and services
+│   └── egress-control/
 └── scripts/
     └── check-diagrams.py         # checks images exist and are editable
 ```

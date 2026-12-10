@@ -154,7 +154,7 @@ Inside one ECS namespace, Service Connect is simplest. Across accounts or comput
 **Watch out for**
 
 - Each interface endpoint costs per AZ per hour. With many VPCs, centralise them in a shared VPC.
-- Any other AWS service or internet API the app calls needs its own endpoint or a NAT path.
+- Any other AWS service or internet API the app calls needs its own endpoint or a NAT path. To limit that path to approved domains, see [per-pod egress control](../../multi-account/egress-control/README.md).
 ## Checklist
 
 - [ ] awsvpc mode, tasks in private subnets, no public IPs
