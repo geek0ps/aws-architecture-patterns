@@ -30,6 +30,7 @@ Each topic compares the main ways to solve each decision, side by side: a table,
 | EKS | Deployment architectures | [Compute: what runs your pods](eks/deployment-architectures/README.md#compute-what-runs-your-pods) | A. Managed node groups with Cluster Autoscaler, B. EKS Auto Mode, C. Fargate profiles, D. Karpenter with Spot and On-Demand pools |
 | EKS | Deployment architectures | [Delivery: how releases reach the cluster](eks/deployment-architectures/README.md#delivery-how-releases-reach-the-cluster) | A. Push from a pipeline, B. GitOps with Argo CD, C. Canary releases with Argo Rollouts |
 | EKS | Networking | [Exposing services](eks/networking/README.md#exposing-services) | A. ALB Ingress with the Load Balancer Controller, B. NLB for TCP, UDP and PrivateLink, C. VPC Lattice with the Gateway API Controller |
+| EKS | Networking | [Canary releases through the VPC Lattice gateway](eks/networking/vpc-lattice-gateway/README.md) | Tested pattern: Argo Rollouts with the AWS Gateway API Controller |
 | EKS | Networking | [Pod IP addresses](eks/networking/README.md#pod-ip-addresses) | A. Prefix delegation, B. Custom networking with a secondary CIDR, C. IPv6 cluster |
 | EKS | Storage | [Where pod data lives](eks/storage/README.md#where-pod-data-lives) | A. EBS volumes per pod (StatefulSet), B. EFS with the EFS CSI driver, C. FSx for Lustre linked to S3, D. Mountpoint for Amazon S3 CSI driver |
 | EKS | Security | [Pod identity: how pods get AWS credentials](eks/security/README.md#pod-identity-how-pods-get-aws-credentials) | A. EKS Pod Identity, B. IAM roles for service accounts (IRSA) |
@@ -70,6 +71,7 @@ Each topic compares the main ways to solve each decision, side by side: a table,
 │   │       ├── pattern-auto-mode.drawio.svg
 │   │       └── ...
 │   ├── networking/
+│   │   └── vpc-lattice-gateway/  # a tested pattern with its own README
 │   ├── storage/
 │   └── security/
 ├── ecs/                          # same shape as eks/

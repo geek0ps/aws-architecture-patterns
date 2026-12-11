@@ -149,6 +149,8 @@ Kubernetes Services and Ingresses become AWS load balancers or VPC Lattice servi
 - Lattice charges per service-hour, per GB and per request. For a few services inside one VPC, plain Kubernetes Services are cheaper.
 - Lattice handles HTTP, HTTPS, gRPC and TCP; it is not a general network path for everything.
 
+**Go deeper.** [Canary releases through the VPC Lattice gateway](vpc-lattice-gateway/README.md) shows how to release through it step by step, with test results and the limits found.
+
 ### Pod IP addresses
 
 By default every pod takes an IP from the node's subnet. When that runs out, you have three ways out.
