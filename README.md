@@ -14,18 +14,18 @@ Each service has its own folder. Inside it, each topic is a folder with a README
 
 ## Cross-service patterns
 
-Designs that cross accounts, clouds or services to solve one problem.
+Designs that cross accounts, clouds or services to solve one problem. They all live in [`patterns/`](patterns/README.md).
 
-| Pattern | The problem it solves |
-|---------|-----------------------|
-| [Per-pod egress control](multi-account/egress-control/README.md) | A compromised package in one pod can send credentials anywhere on the internet |
-| [Keyless workload identity](multi-cloud/keyless-workload-identity/README.md) | API keys for other clouds and SaaS tools sit in secret stores and keep working after they leak |
-| [Catch changes made outside Terraform](multi-account/console-change-detection/README.md) | Someone changes production in the console, and nobody knows until the next apply reverts it |
-| [Cells with VPC Lattice](multi-account/cells-with-vpc-lattice/README.md) | One bad deploy or one heavy tenant takes down every customer at once |
-| [Lose an Availability Zone every week](resilience/weekly-az-evacuation/README.md) | "Multi-AZ" is never tested until a zone really fails |
-| [Preview environments that delete themselves](multi-account/self-deleting-previews/README.md) | Forgotten preview stacks keep costing money, and failed teardowns leave orphans behind |
-| [Stop one tenant from delaying everyone](multi-tenant/fair-queues/README.md) | One tenant's bulk import fills a shared queue, and every other tenant waits |
-| [Emergency access with no standing admins](multi-account/break-glass-access/README.md) | Nobody has admin in production until 3 a.m., when nobody can get in, or an old shared key appears |
+| Category | Pattern | The problem it solves |
+|---|---|---|
+| Security | [Per-pod egress control](patterns/egress-control/README.md) | A compromised package in one pod can send credentials anywhere on the internet |
+| Security | [Keyless workload identity](patterns/keyless-workload-identity/README.md) | API keys for other clouds and SaaS tools sit in secret stores and keep working after they leak |
+| Security | [Emergency access with no standing admins](patterns/break-glass-access/README.md) | Nobody has admin in production until 3 a.m., when nobody can get in, or an old shared key appears |
+| Governance | [Catch changes made outside Terraform](patterns/console-change-detection/README.md) | Someone changes production in the console, and nobody knows until the next apply reverts it |
+| Resilience | [Cells with VPC Lattice](patterns/cells-with-vpc-lattice/README.md) | One bad deploy or one heavy tenant takes down every customer at once |
+| Resilience | [Lose an Availability Zone every week](patterns/weekly-az-evacuation/README.md) | "Multi-AZ" is never tested until a zone really fails |
+| Multi-tenant | [Stop one tenant from delaying everyone](patterns/fair-queues/README.md) | One tenant's bulk import fills a shared queue, and every other tenant waits |
+| Delivery and cost | [Preview environments that delete themselves](patterns/self-deleting-previews/README.md) | Forgotten preview stacks keep costing money, and failed teardowns leave orphans behind |
 
 ## Approaches
 
@@ -82,18 +82,11 @@ Each topic compares the main ways to solve each decision, side by side: a table,
 │   └── security/
 ├── ecs/                          # same shape as eks/
 ├── lambda/                       # same shape as eks/
-├── multi-account/                # patterns that cross accounts and services
+├── patterns/                     # cross-service patterns, one folder each
+│   ├── README.md                 # index with a category per pattern
 │   ├── egress-control/
-│   ├── console-change-detection/
-│   ├── cells-with-vpc-lattice/
-│   ├── self-deleting-previews/
-│   └── break-glass-access/
-├── multi-cloud/                  # patterns that reach other clouds and SaaS
-│   └── keyless-workload-identity/
-├── multi-tenant/                 # patterns for shared, many-customer systems
-│   └── fair-queues/
-├── resilience/                   # patterns that prove a system survives failure
-│   └── weekly-az-evacuation/
+│   ├── break-glass-access/
+│   └── ...
 └── scripts/
     └── check-diagrams.py         # checks images exist and are editable
 ```
@@ -106,6 +99,13 @@ Each topic compares the main ways to solve each decision, side by side: a table,
 4. Add a row to the Services table above.
 
 Each topic README follows the same shape: what the decision is, the options, a comparison table, a short "how to choose" section, then "Approaches compared": each decision with a comparison table and one diagram per option, plus patterns that each solve one real problem.
+
+## Adding a pattern
+
+1. Create `patterns/<short-name>/` with a `README.md` and a `diagrams/` folder.
+2. Add a row to the table in [`patterns/README.md`](patterns/README.md) and to the Cross-service patterns table above, with its category.
+
+Don't create a new top-level folder for a pattern. Categories are labels in the tables, not folders.
 
 ## Diagrams
 

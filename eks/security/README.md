@@ -38,7 +38,7 @@ Pods should never use the node's instance role for application access. Give each
 
 Use Pod Identity for new work on EC2 nodes. Keep IRSA for Fargate pods and for tools that only support it.
 
-For pods that call other clouds, SaaS APIs or each other without stored secrets, see [keyless workload identity](../../multi-cloud/keyless-workload-identity/README.md).
+For pods that call other clouds, SaaS APIs or each other without stored secrets, see [keyless workload identity](../../patterns/keyless-workload-identity/README.md).
 
 Other rules:
 
@@ -54,7 +54,7 @@ By default every pod can reach every other pod. Network policies change that.
 - Calico and Cilium are alternatives with extra features, such as L7 rules.
 - Start with a **default-deny** policy in each namespace, then allow only the traffic each app needs, including DNS to CoreDNS.
 - Network policies work inside the cluster. For traffic from pods to RDS or other VPC resources, use **security groups for pods** (see [networking](../networking/README.md)) so the database can allow just that workload.
-- To control which internet domains each pod can reach, across many accounts and for ECS too, see [per-pod egress control](../../multi-account/egress-control/README.md).
+- To control which internet domains each pod can reach, across many accounts and for ECS too, see [per-pod egress control](../../patterns/egress-control/README.md).
 
 ## 4. Secrets
 

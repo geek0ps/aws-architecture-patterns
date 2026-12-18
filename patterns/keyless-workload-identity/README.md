@@ -94,7 +94,7 @@ Limit the role too. The `sts:IdentityTokenAudience`, `sts:SigningAlgorithm` and 
 - **Recreate pods after turning it on.** Existing pods keep their old credentials.
 - **Nodes need preparation.** Use Pod Identity Agent `v1.5.0-eksbuild.3` or later, allow `sts:GetTrustBundles` on the node role, and set the metadata service hop limit to 1.
 - **Certificates cannot be revoked.** They last 12 hours by default. Request less if that is too long.
-- **Short-lived is not harmless.** Malicious code in the pod can request tokens just as the app does. Pair this design with [per-pod egress control](../../multi-account/egress-control/README.md), so a stolen token has nowhere to go.
+- **Short-lived is not harmless.** Malicious code in the pod can request tokens just as the app does. Pair this design with [per-pod egress control](../egress-control/README.md), so a stolen token has nowhere to go.
 
 ## The private link is optional
 
