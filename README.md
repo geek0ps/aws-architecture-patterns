@@ -12,14 +12,20 @@ Each service has its own folder. Inside it, each topic is a folder with a README
 | [Amazon ECS](ecs/README.md) | [Deployment architectures](ecs/deployment-architectures/README.md) · [Networking](ecs/networking/README.md) · [Storage](ecs/storage/README.md) · [Security](ecs/security/README.md) |
 | [AWS Lambda](lambda/README.md) | [Deployment architectures](lambda/deployment-architectures/README.md) · [Networking](lambda/networking/README.md) · [Storage](lambda/storage/README.md) · [Security](lambda/security/README.md) |
 
-## Multi-account and multi-cloud patterns
+## Cross-service patterns
 
-Designs that cross accounts or clouds and combine several services to solve one problem.
+Designs that cross accounts, clouds or services to solve one problem.
 
 | Pattern | The problem it solves |
 |---------|-----------------------|
 | [Per-pod egress control](multi-account/egress-control/README.md) | A compromised package in one pod can send credentials anywhere on the internet |
 | [Keyless workload identity](multi-cloud/keyless-workload-identity/README.md) | API keys for other clouds and SaaS tools sit in secret stores and keep working after they leak |
+| [Catch changes made outside Terraform](multi-account/console-change-detection/README.md) | Someone changes production in the console, and nobody knows until the next apply reverts it |
+| [Cells with VPC Lattice](multi-account/cells-with-vpc-lattice/README.md) | One bad deploy or one heavy tenant takes down every customer at once |
+| [Lose an Availability Zone every week](resilience/weekly-az-evacuation/README.md) | "Multi-AZ" is never tested until a zone really fails |
+| [Preview environments that delete themselves](multi-account/self-deleting-previews/README.md) | Forgotten preview stacks keep costing money, and failed teardowns leave orphans behind |
+| [Stop one tenant from delaying everyone](multi-tenant/fair-queues/README.md) | One tenant's bulk import fills a shared queue, and every other tenant waits |
+| [Emergency access with no standing admins](multi-account/break-glass-access/README.md) | Nobody has admin in production until 3 a.m., when nobody can get in, or an old shared key appears |
 
 ## Approaches
 
@@ -77,9 +83,17 @@ Each topic compares the main ways to solve each decision, side by side: a table,
 ├── ecs/                          # same shape as eks/
 ├── lambda/                       # same shape as eks/
 ├── multi-account/                # patterns that cross accounts and services
-│   └── egress-control/
+│   ├── egress-control/
+│   ├── console-change-detection/
+│   ├── cells-with-vpc-lattice/
+│   ├── self-deleting-previews/
+│   └── break-glass-access/
 ├── multi-cloud/                  # patterns that reach other clouds and SaaS
 │   └── keyless-workload-identity/
+├── multi-tenant/                 # patterns for shared, many-customer systems
+│   └── fair-queues/
+├── resilience/                   # patterns that prove a system survives failure
+│   └── weekly-az-evacuation/
 └── scripts/
     └── check-diagrams.py         # checks images exist and are editable
 ```
